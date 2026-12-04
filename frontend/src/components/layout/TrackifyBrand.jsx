@@ -1,22 +1,17 @@
-import trackifyLogoLight from "../../assets/brand/trackify-logo-on-light.svg";
-import trackifyLogoDark from "../../assets/brand/trackify-logo-on-dark.svg";
-import trackifyMarkLight from "../../assets/brand/trackify-mark-on-light.svg";
-import trackifyMarkDark from "../../assets/brand/trackify-mark-on-dark.svg";
+import astreaBlueLogoLight from "../../assets/brand/astreablue-logo-on-light.png";
+import astreaBlueLogoDark from "../../assets/brand/astreablue-logo-on-dark.png";
 import "./trackify-brand.css";
 
-/** Theme-aware Trackify branding with genuinely transparent SVG artwork. */
+/** Theme-aware AstreaBlue branding for the staff dashboard shell. */
 export default function TrackifyBrand({ compact = false, className = "" }) {
-  const light = compact ? trackifyMarkLight : trackifyLogoLight;
-  const dark = compact ? trackifyMarkDark : trackifyLogoDark;
-
   return (
     <span
       className={`tk-brand ${compact ? "tk-brand--mark" : "tk-brand--wordmark"} ${className}`.trim()}
       role="img"
-      aria-label="Trackify"
+      aria-label="AstreaBlue"
     >
-      <img className="tk-brand__image tk-brand__image--light" src={light} alt="" aria-hidden="true" draggable="false" />
-      <img className="tk-brand__image tk-brand__image--dark" src={dark} alt="" aria-hidden="true" draggable="false" />
+      <img className="tk-brand__image tk-brand__image--light" src={astreaBlueLogoLight} alt="" aria-hidden="true" draggable="false" />
+      <img className="tk-brand__image tk-brand__image--dark" src={astreaBlueLogoDark} alt="" aria-hidden="true" draggable="false" />
     </span>
   );
 }
