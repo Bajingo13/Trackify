@@ -7,6 +7,7 @@
 import "../src/config/env.js";
 import db from "../src/config/db.js";
 import { operatingScope } from "./_context.mjs";
+import { haversineKm } from "../src/modules/operations/geo.service.js";
 
 const API = "http://localhost:5000";
 let pass = 0, fail = 0;
@@ -19,6 +20,10 @@ const [[trip]] = await db.execute(
      JOIN trip_assignments ta ON ta.trip_ticket_id = tt.trip_ticket_id AND ta.is_current = TRUE
      JOIN vehicles v ON v.vehicle_id = ta.vehicle_id
     WHERE tt.route_distance_km IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM trip_odometer_readings tor
+         WHERE tor.trip_ticket_id = tt.trip_ticket_id AND tor.kind = 'end'
+      )
     ORDER BY tt.trip_ticket_id DESC LIMIT 1`
 );
 if (!trip) { console.error("no assigned trip with a route"); process.exit(2); }
@@ -28,12 +33,20 @@ const before = Number(trip.odometer);
 const planned = Number(trip.route_distance_km);
 
 const [pings] = await db.execute(
-  "SELECT COUNT(*) n FROM trip_tracking_points WHERE trip_ticket_id = ?",
+  "SELECT latitude, longitude FROM trip_tracking_points WHERE trip_ticket_id = ? ORDER BY recorded_at ASC",
   [trip.id]
 );
+let tracked = 0;
+for (let i = 1; i < pings.length; i += 1) {
+  tracked += haversineKm(
+    { lat: Number(pings[i - 1].latitude), lng: Number(pings[i - 1].longitude) },
+    { lat: Number(pings[i].latitude), lng: Number(pings[i].longitude) }
+  );
+}
+const expected = Math.round((tracked >= 0.5 ? tracked : planned) * 10) / 10;
 
 console.log(`      ${trip.ticket_no} on ${trip.plate_no}`);
-console.log(`      planned route ${planned} km · ${pings[0].n} GPS pings · odometer ${before} km\n`);
+console.log(`      planned route ${planned} km · ${pings.length} GPS pings · odometer ${before} km\n`);
 
 await db.execute("UPDATE trip_tickets SET status = 'delivered' WHERE trip_ticket_id = ?", [trip.id]);
 
@@ -69,9 +82,9 @@ try {
 
   check("the odometer moved", added > 0, `added ${added}`);
   check(
-    "it added roughly the planned distance",
-    Math.abs(added - planned) < Math.max(1, planned * 0.05),
-    `added ${added.toFixed(1)} vs planned ${planned}`
+    "it used the GPS trail, falling back to the planned route when needed",
+    Math.abs(added - expected) < 0.11,
+    `added ${added.toFixed(1)} vs expected ${expected}`
   );
 
   // closing again must not add a second time
