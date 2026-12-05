@@ -42,6 +42,7 @@ vi.mock("./PhotoPick", () => ({
 }))
 
 const { default: DriverSupport } = await import("./DriverSupport")
+const { default: TripHelpOverlay } = await import("./TripHelpOverlay")
 
 // An unsent request is kept on the phone as a draft (formDraft.js); every test starts from none.
 beforeEach(() => localStorage.clear())
@@ -50,6 +51,16 @@ beforeEach(() => localStorage.clear())
 function Harness({ onBack = () => {}, start = null }) {
   const [detail, setDetail] = useState(start)
   return <DriverSupport detail={detail} onDetail={setDetail} onBack={onBack} />
+}
+
+function TripOverlayHarness() {
+  const [detail, setDetail] = useState({ compose: true })
+  return (
+    <>
+      <div>Original trip and map</div>
+      <TripHelpOverlay detail={detail} onChange={setDetail} />
+    </>
+  )
 }
 
 const ticket = (extra = {}) => ({
@@ -79,6 +90,16 @@ describe("Help & Support", () => {
     state.pauseResume.mockReset().mockResolvedValue({})
     state.pauseWithdraw.mockReset().mockResolvedValue({})
     state.trips.mockReset().mockResolvedValue([{ id: 31, ticketNo: "TT-2026-000031", status: "in_transit" }])
+  })
+
+  it("returns a report opened from a trip to that same trip", async () => {
+    render(<TripOverlayHarness />)
+    expect(await screen.findByText("New request")).toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "Trip help and support" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    expect(screen.queryByRole("dialog", { name: "Trip help and support" })).toBeNull()
+    expect(screen.getByText("Original trip and map")).toBeInTheDocument()
   })
 
   it("can retry when the request list fails to load", async () => {

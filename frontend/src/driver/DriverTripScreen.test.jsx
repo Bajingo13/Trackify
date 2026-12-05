@@ -326,6 +326,8 @@ describe("the reminder to rest", () => {
     render(<DriverTripScreen tripId={41} onBack={() => {}} />);
 
     expect(await screen.findByText("Rest break due")).toBeInTheDocument();
+    expect(screen.queryByText(/You’ve been driving for 4 h 12 min/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Rest break due. Show details" }));
     expect(screen.getByText(/You’ve been driving for 4 h 12 min/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Mark as rested" }));
@@ -341,6 +343,7 @@ describe("the reminder to rest", () => {
     state.trip.mockReset().mockResolvedValue(trip("in_transit"));
     render(<DriverTripScreen tripId={41} onBack={() => {}} />);
 
+    fireEvent.click(await screen.findByRole("button", { name: "Rest break due. Show details" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remind me later" }));
     expect(screen.queryByText("Rest break due")).toBeNull();
   });
@@ -606,6 +609,8 @@ describe("the active route", () => {
     // the top-layer sign, not the trip status pill
     const notice = (await screen.findByText("Pause requested", { selector: ".dr-sign-label" })).closest("[role=\"status\"]");
     expect(notice).toHaveTextContent("Pause requested");
+    expect(notice).not.toHaveTextContent("waiting for the office");
+    fireEvent.click(screen.getByRole("button", { name: "Pause requested. Show details" }));
     expect(notice).toHaveTextContent("waiting for the office");
     // a pause is already on, so the way to start another is not offered
     expect(screen.queryByText("Something wrong on the road?")).toBeNull();
@@ -854,6 +859,8 @@ describe("a delivery that does not go as planned", () => {
   it("while the office decides: says so, offers no second report and no pause, and still lets the driver deliver", async () => {
     await openSheet(reported(), { onHelp: () => {} });
     const sign = await screen.findByText("Not delivered · reported", { selector: ".dr-sign-label" });
+    expect(sign.closest("[role=\"status\"]")).not.toHaveTextContent(/Receiver absent or closed · waiting for the office/);
+    fireEvent.click(screen.getByRole("button", { name: "Not delivered · reported. Show details" }));
     expect(sign.closest("[role=\"status\"]")).toHaveTextContent(/Receiver absent or closed · waiting for the office/);
     expect(screen.getByText("delivery sheet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "could not deliver" })).toBeNull();

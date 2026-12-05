@@ -525,6 +525,8 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       icon="truckRest"
       label="Rest break due"
       className="dr-break-reminder"
+      collapsibleDetail
+      minimizable
       detail={(
         <>
           <div>You&rsquo;ve been driving for {drivenLabel(restNudge.drivenMs)}. Stop somewhere safe and rest for at least 15 minutes.</div>
@@ -557,6 +559,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       icon={inspGate === "blocked" ? "alert" : "shield"}
       label={INSP_STATUS[inspGate].title}
       detail={INSP_STATUS[inspGate].sub}
+      collapsibleDetail={inspGate !== "blocked"}
       minimizable
       action={inspGate === "needed" ? {
         label: "Inspect",
@@ -580,6 +583,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       tone="warn"
       icon="clock"
       label="Pause requested"
+      collapsibleDetail
       minimizable
       action={{
         label: pauseBusy ? "…" : "Withdraw",
@@ -619,6 +623,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       icon="truck"
       label={notDelivered.state === "reattempt" ? "Try the delivery again" : "Not delivered · reported"}
       minimizable
+      collapsibleDetail
       detail={notDelivered.state === "reattempt"
         ? `${reasonLabel(notDelivered.reason)} · the office asked you to try the delivery again.`
         : `${reasonLabel(notDelivered.reason)} · waiting for the office. Keep the load on the truck. If the receiver takes it after all, use I've Delivered.`}
@@ -660,6 +665,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       icon="history"
       label={`Saved copy · ${savedAtLabel(savedAt)}`}
       detail="Kept on this phone. The office may have changed this run since; it updates when you are back online."
+      collapsibleDetail
       minimizable
     />
   );

@@ -561,6 +561,14 @@
   min-height: 30px; padding: 0 8px 0 0; border: 0; border-radius: 15px;
   background: none; color: inherit; font: inherit; font-weight: 650; text-align: left;
 }
+.dr-sign-main.is-toggle { cursor: pointer; }
+.dr-sign-main.is-toggle:hover { background: var(--sign-soft); }
+.dr-sign-main.is-toggle:focus-visible { outline: 2px solid var(--sign-ink); outline-offset: 1px; }
+.dr-sign-caret {
+  flex-shrink: 0;
+  transition: transform var(--dr-fast) var(--dr-ease);
+}
+.dr-sign-caret[data-open="yes"] { transform: rotate(180deg); }
 .dr-sign-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dr-sign-icon {
   flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%;
@@ -589,6 +597,35 @@
 .dr-sign-detail-in > * + * { margin-top: 3px; }
 .dr-sign-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 5px; }
 .dr-sign-detail-error { color: var(--dr-danger); }
+
+/* Saved work is a persistent route status, not a message card. Keep it to one
+ * translucent row so the driver can still read the map beneath it. The count
+ * is the label ("58 route points waiting"), so a second detail row would only
+ * repeat the same information and double the obstruction. */
+.dr-sign.dr-queue-sign {
+  max-width: min(calc(100vw - 24px), 360px);
+  border-radius: var(--dr-r-pill);
+  background: color-mix(in srgb, var(--dr-card) 92%, transparent);
+  box-shadow: 0 8px 22px -14px rgba(12, 26, 56, .58);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.dr-queue-sign .dr-sign-label { max-width: min(42vw, 180px); }
+
+/* On Active Route, leave the centre of the map and next-stop information
+ * clear. Other, more important notices retain their normal centred position. */
+.dr:has(.dr-routeview) .dr-netlayer > .dr-queue-sign {
+  align-self: flex-end;
+  margin-right: env(safe-area-inset-right, 0px);
+}
+
+/* Route notices start as compact rows and sit at the edge of the map. Their
+ * full explanation remains one tap away, without making the road disappear
+ * as soon as two persistent notices are active together. */
+.dr:has(.dr-routeview) .dr-netlayer { align-items: flex-end; }
+.dr:has(.dr-routeview) .dr-netlayer > .dr-sign {
+  max-width: min(calc(100vw - 24px), 380px);
+}
 
 /* The driving-time reminder is a safety notice, not a transient connection
  * pill. Keep its message visible and align it to the Driver App's card grid. */

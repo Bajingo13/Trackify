@@ -137,6 +137,12 @@ export default function OfflineBar() {
         : null,
   ].filter(Boolean).join(" and ");
 
+  // The outbox sits over the route map. Its count is enough context in the
+  // persistent state, so keep it to one precise row instead of repeating the
+  // same information in a second line that hides more of the road. Refused
+  // work and a fully offline phone still keep their fuller explanations.
+  const queueLabel = sending ? "Sending saved work…" : `${savedSummary} waiting`;
+
   return (
     <>
       <NetSign
@@ -165,6 +171,7 @@ export default function OfflineBar() {
         tone="warn"
         icon="wifiOff"
         label="No Connection"
+        collapsibleDetail
         minimizable
         detail={
           <>
@@ -178,10 +185,10 @@ export default function OfflineBar() {
         show={online && (queue.total > 0 || sending)}
         tone="info"
         icon="upload"
-        label={sending ? "Sending…" : "Waiting to send"}
+        label={queueLabel}
+        className="dr-queue-sign"
         minimizable
         action={!sending && queue.total > 0 ? { label: "Send now", onClick: retry } : undefined}
-        detail={queue.total > 0 ? `${savedSummary} saved on this phone.` : "Everything is sent."}
       />
     </>
   );

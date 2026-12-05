@@ -343,7 +343,7 @@ function SupportHub({ tab, onTab, onCompose, onPause, onOpen, onBack }) {
 /* A new request                                                       */
 /* ------------------------------------------------------------------ */
 
-function SupportForm({ preset, onBack, onDone, onOpen }) {
+function SupportForm({ preset, onBack, onDone, onOpen, returnLabel = "Help & Support" }) {
   const emergency = preset === "emergency"
   // what was typed last time and not sent, if anything (formDraft.js)
   const driverId = currentDriverId()
@@ -447,7 +447,7 @@ function SupportForm({ preset, onBack, onDone, onOpen }) {
           <button type="button" className="dr-btn" onClick={() => onOpen(sent.ticket.id)}>View request</button>
         )}
         <button type="button" className={!sent.ticket?.id ? "dr-btn" : "dr-btn ghost"} style={{ marginTop: 10 }} onClick={onDone}>
-          Back to Help &amp; Support
+          Back to {returnLabel}
         </button>
       </div>
     )
@@ -778,7 +778,7 @@ function SupportThread({ id, onBack }) {
 /* The screen                                                          */
 /* ------------------------------------------------------------------ */
 
-export default function DriverSupport({ detail, onDetail, onBack }) {
+export default function DriverSupport({ detail, onDetail, onBack, returnLabel = "Help & Support" }) {
   // kept here, not in the hub, so coming back from a request lands on the same tab
   const [tab, setTab] = useState("requests")
 
@@ -791,6 +791,7 @@ export default function DriverSupport({ detail, onDetail, onBack }) {
         onDone={() => { setTab("requests"); onDetail(null) }}
         onOpen={(ticketId) => onDetail({ ticketId })}
         onGeneral={(emergency) => onDetail({ compose: true, preset: emergency ? "emergency" : undefined })}
+        returnLabel={returnLabel}
       />
     )
   }
@@ -801,6 +802,7 @@ export default function DriverSupport({ detail, onDetail, onBack }) {
         onBack={() => onDetail(null)}
         onDone={() => onDetail(null)}
         onOpen={(id) => onDetail({ ticketId: id })}
+        returnLabel={returnLabel}
       />
     )
   }

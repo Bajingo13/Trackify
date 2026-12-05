@@ -50,14 +50,16 @@ function saveMinimized(key, minimized) {
  *   label       a few words: "No Connection"
  *   detail      what to know or do, shown below the label
  *   action      { label, onClick }: one button beside the label
+ *   collapsibleDetail starts supporting text folded into the labelled row
  *   rememberKey keeps a minimized notice compact across page changes
  */
 export default function NetSign({
   show = true, tone = "warn", icon, label, detail, action, onClose, closeLabel = "Dismiss",
-  minimizable = false, rememberKey, role = "status", className = "",
+  minimizable = false, rememberKey, role = "status", className = "", collapsibleDetail = false,
 }) {
   const { mounted, leaving } = useLeaving(show);
   const [mode, setMode] = useState(() => readMinimized(rememberKey) ? "mini" : "full");
+  const [detailOpen, setDetailOpen] = useState(!collapsibleDetail);
   const [morph, setMorph] = useState({ x: 0, y: 0 });
   const signRef = useRef(null);
   const transitionTimer = useRef(null);
@@ -141,6 +143,22 @@ export default function NetSign({
       <span className="dr-sign-label">{label}</span>
     </>
   );
+  const main = collapsibleDetail && detail ? (
+    <button
+      type="button"
+      className="dr-sign-main is-toggle"
+      aria-expanded={detailOpen}
+      aria-label={`${label}. ${detailOpen ? "Hide" : "Show"} details`}
+      onClick={() => setDetailOpen((open) => !open)}
+    >
+      {face}
+      <svg className="dr-sign-caret" data-open={detailOpen ? "yes" : "no"} width="14" height="14"
+           viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
+           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+  ) : <span className="dr-sign-main">{face}</span>;
   return (
     <div
       ref={signRef}
@@ -155,7 +173,7 @@ export default function NetSign({
       {...live}
     >
       <div className="dr-sign-row">
-        <span className="dr-sign-main">{face}</span>
+        {main}
         {action && (
           <button type="button" className="dr-sign-action" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
         )}
@@ -172,7 +190,7 @@ export default function NetSign({
           </button>
         )}
       </div>
-      {detail && (
+      {detail && detailOpen && (
         <div className="dr-sign-detail">
           <div className="dr-sign-detail-in">{detail}</div>
         </div>

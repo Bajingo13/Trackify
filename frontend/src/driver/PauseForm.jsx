@@ -27,7 +27,7 @@ import EmergencyLineCard from "./EmergencyLineCard"
 const MAX_PHOTOS = 5
 const MIN_WORDS = 10
 
-export default function PauseForm({ tripId: preset = null, reason: presetReason = "", onBack, onDone, onOpen, onGeneral }) {
+export default function PauseForm({ tripId: preset = null, reason: presetReason = "", onBack, onDone, onOpen, onGeneral, returnLabel = "Help & Support" }) {
   const [trips, setTrips] = useState(null)
   const [tripId, setTripId] = useState(preset ? String(preset) : "")
   const [reason, setReason] = useState(presetReason)
@@ -129,7 +129,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
           <button type="button" className="dr-btn" onClick={() => onOpen(sent.pause.ticketId)}>Follow this request</button>
         )}
         <button type="button" className={!sent.pause?.ticketId ? "dr-btn" : "dr-btn ghost"} style={{ marginTop: 10 }} onClick={onDone}>
-          Back to Help &amp; Support
+          Back to {returnLabel}
         </button>
       </div>
     )

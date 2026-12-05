@@ -53,6 +53,7 @@ import VehiclePhoto from "./VehiclePhoto";
 import DriverTabBar from "./DriverTabBar";
 import DriverAgreementGate from "./DriverAgreementGate";
 import DriverProfile from "./DriverProfile";
+import TripHelpOverlay from "./TripHelpOverlay";
 import DriverHistory from "./DriverHistory";
 import DriverClaims from "./DriverClaims";
 import DriverThemeToggle from "./DriverThemeToggle";
@@ -120,10 +121,15 @@ export default function DriverApp() {
   const [chatFirst, setChatFirst] = useState(false);
   // "details" or "route" inside an open trip; held here so back can step out of the route first.
   const [tripView, setTripView] = useState("details");
-  const openTrip = (id, chat = false) => { setNav("pushing"); setChatFirst(chat); setTripView("details"); setTripId(id); tap("light"); };
-  // Help & Support opened from somewhere else (a run with something wrong on it).
-  // It lives under Profile, so this moves there and opens the screen asked for.
+  const [tripHelp, setTripHelp] = useState(null);
+  const openTrip = (id, chat = false) => { setNav("pushing"); setChatFirst(chat); setTripView("details"); setTripHelp(null); setTripId(id); tap("light"); };
+  // Support opened from a run stays over that run, so Back restores the exact
+  // trip and map state. Support opened elsewhere still belongs under Profile.
   const openHelp = (detail) => {
+    if (tripId != null) {
+      setTripHelp(detail || { compose: true });
+      return;
+    }
     setTripId(null);
     setNav(null);
     setChatFirst(false);
@@ -132,7 +138,7 @@ export default function DriverApp() {
     setProfileView("support");
     setTabDetail(detail || null);
   };
-  const closeTrip = () => { setNav("popping"); setChatFirst(false); setTripView("details"); setTripId(null); };
+  const closeTrip = () => { setNav("popping"); setChatFirst(false); setTripView("details"); setTripHelp(null); setTripId(null); };
   // The licence notice on Home and in the bell lands on the licence itself, not
   // on a Profile overview the driver then has to find it in.
   const openLicence = () => {
@@ -159,6 +165,7 @@ export default function DriverApp() {
   // screen from the Claims tab because back meant "exit" is the kind of thing
   // that makes an app feel like a web page in a frame.
   useEffect(() => onHardwareBack(() => {
+    if (tripHelp) { setTripHelp(null); return true; }
     if (tripId != null) {
       if (tripView === "route") { setTripView("details"); return true; }
       closeTrip();
@@ -171,7 +178,7 @@ export default function DriverApp() {
     }
     if (tab !== "trips") { changeTab("trips"); return true; }
     return false;
-  }), [tripId, tripView, profileView, tab, tabDetail]);
+  }), [tripHelp, tripId, tripView, profileView, tab, tabDetail]);
 
   // Dispatch messages this driver has not read, by trip — shown on the trip
   // list and the Today tab, so a message is seen without opening every trip.
@@ -285,6 +292,7 @@ export default function DriverApp() {
     clearDriverAuth();
     setAuth(null);
     setTripId(null);
+    setTripHelp(null);
     setProfileView("overview");
     setTabDetail(null);
     setTab("trips");
@@ -391,6 +399,8 @@ export default function DriverApp() {
             />
           )}
         </div>
+
+        <TripHelpOverlay detail={tripHelp} onChange={setTripHelp} />
 
         {!inTrip && <DriverTabBar active={tab} onChange={changeTab} badges={{ trips: totalUnread }} />}
       </DriverAgreementGate>

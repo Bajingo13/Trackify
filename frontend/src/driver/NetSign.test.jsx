@@ -13,6 +13,15 @@ describe("connection sign", () => {
     expect(container.querySelector(".dr-sign-caret")).toBeNull();
   });
 
+  it("can keep supporting detail compact until the driver asks for it", () => {
+    render(<NetSign icon="clock" label="Rest break due" detail="Rest for 15 minutes." collapsibleDetail minimizable />);
+    expect(screen.queryByText("Rest for 15 minutes.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rest break due. Show details" }));
+    expect(screen.getByText("Rest for 15 minutes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rest break due. Hide details" })).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("minimizes to its icon and comes back on a tap", () => {
     const { container, rerender } = render(<NetSign icon="wifiOff" label="No Connection" minimizable />);
     fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
