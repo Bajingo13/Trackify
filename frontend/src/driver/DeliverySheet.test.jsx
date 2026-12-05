@@ -107,6 +107,14 @@ describe("proof of delivery", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("shows a rejected confirmation beside the preserved proof", () => {
+    const photo = new File(["x"], "saved-proof.jpg", { type: "image/jpeg" });
+    setup({ error: "Have the receiver sign, or say why they did not.", draft: { photo, receivedBy: "Maria Santos" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Have the receiver sign");
+    expect(screen.getByText("saved-proof.jpg")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Who received it/)).toHaveDisplayValue("Maria Santos");
+  });
+
   it("restores a photo and entered details from the trip draft", () => {
     const photo = new File(["x"], "saved-proof.jpg", { type: "image/jpeg" });
     setup({ draft: { photo, receivedBy: "Maria Santos", note: "Left at receiving" } });

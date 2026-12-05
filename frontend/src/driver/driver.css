@@ -374,6 +374,13 @@
 }
 .dr-btn.ok { background: var(--dr-ok); }
 .dr-btn.warn { background: var(--dr-warn); color: #1c1300; }
+.dr-btn.dr-delivery-pending:disabled {
+  opacity: 1;
+  background: var(--dr-accent-soft);
+  border: 1px solid var(--dr-accent-line);
+  color: var(--dr-blue-ink);
+  cursor: default;
+}
 
 /* ---- inputs -------------------------------------------------------- */
 .dr-input {
@@ -1839,6 +1846,12 @@
 .dr-note.dr-draft-note {
   align-items: center; justify-content: space-between; margin-bottom: var(--dr-3);
   background: var(--dr-accent-soft); border-color: var(--dr-accent-line); color: var(--dr-blue-ink);
+}
+.dr-note.dr-delivery-saved {
+  margin-bottom: var(--dr-3);
+  background: var(--dr-accent-soft);
+  border-color: var(--dr-accent-line);
+  color: var(--dr-blue-ink);
 }
 .dr-draft-note .dr-linkbtn { flex-shrink: 0; min-height: 32px; }
 

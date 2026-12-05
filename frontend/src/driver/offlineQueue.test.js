@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  clearQueue, dismissRefused, enqueue, enqueueTrailPoint, flush, pending, pendingCount, refusedWork,
+  clearQueue, dismissRefused, enqueue, enqueueTrailPoint, flush, hasPendingDelivery, pending, pendingCount, refusedWork,
   MAX_TRAIL_PER_TRIP, TRAIL_BATCH, TRAIL_TTL_MS,
 } from "./offlineQueue.js";
 
@@ -111,6 +111,17 @@ describe("offline queue replay", () => {
     await expect(flush(send, OWNER)).resolves.toEqual({ sent: 1, dropped: 0 });
     await expect(pending(OWNER)).resolves.toEqual([]);
     expect(refusedWork(OWNER)).toEqual([]);
+  });
+
+  it("finds a saved delivery only for its driver and trip", async () => {
+    await enqueue({ ownerId: OWNER, kind: "deliver", path: "/trips/41/deliver", form: [] });
+    await enqueue({ ownerId: OWNER, kind: "expense", path: "/trips/41/expenses", form: [] });
+    await enqueue({ ownerId: 8, kind: "deliver", path: "/trips/52/deliver", form: [] });
+
+    await expect(hasPendingDelivery(OWNER, 41)).resolves.toBe(true);
+    await expect(hasPendingDelivery(OWNER, 52)).resolves.toBe(false);
+    await expect(hasPendingDelivery(8, 52)).resolves.toBe(true);
+    await expect(hasPendingDelivery(OWNER, "not-a-trip")).resolves.toBe(false);
   });
 
   it("does not report stale GPS pings as refused work", async () => {

@@ -19,7 +19,10 @@ const state = vi.hoisted(() => ({
   stopTracking: vi.fn(),
   onFix: null,
   queue: { total: 0, pings: 0, records: 0 },
+  deliveryPending: false,
+  queueListeners: new Set(),
   arrivalAlert: vi.fn(),
+  notifySuccess: vi.fn(),
 }));
 
 vi.mock("./driverApi", () => ({
@@ -49,7 +52,11 @@ vi.mock("./tracking", () => ({
 
 vi.mock("./offlineQueue", () => ({
   pendingCount: () => Promise.resolve({ ...state.queue }),
-  onQueueChange: () => () => {},
+  hasPendingDelivery: () => Promise.resolve(state.deliveryPending),
+  onQueueChange: (listener) => {
+    state.queueListeners.add(listener);
+    return () => state.queueListeners.delete(listener);
+  },
 }));
 
 vi.mock("./capabilities", () => ({
@@ -57,7 +64,7 @@ vi.mock("./capabilities", () => ({
   isInsecureLan: () => false,
 }));
 const screenOn = vi.hoisted(() => ({ release: vi.fn(), keep: vi.fn() }));
-vi.mock("./native", () => ({ tap: vi.fn(), notifySuccess: vi.fn(), keepScreenOn: (...args) => screenOn.keep(...args) }));
+vi.mock("./native", () => ({ tap: vi.fn(), notifySuccess: (...args) => state.notifySuccess(...args), keepScreenOn: (...args) => screenOn.keep(...args) }));
 vi.mock("./arrivalNotifications", () => ({
   showArrivalNotification: (...args) => state.arrivalAlert(...args),
 }));
@@ -68,10 +75,11 @@ vi.mock("./DriverExpenses", () => ({
   ),
 }));
 vi.mock("./DeliverySheet", () => ({
-  default: ({ arrived, draft, onDraftChange, onCancel, onConfirm, onNotDelivered }) => (
+  default: ({ arrived, draft, error, onDraftChange, onCancel, onConfirm, onNotDelivered }) => (
     <div>
       <span>{arrived ? "delivery sheet (arrived)" : "delivery sheet"}</span>
       <span data-testid="pod-draft">{draft?.photo ? "proof kept" : "no proof"}</span>
+      {error && <span>{`sheet error: ${error}`}</span>}
       <button type="button" onClick={() => onDraftChange?.({ photo: { name: "proof.jpg" } })}>add proof</button>
       <button type="button" onClick={onCancel}>cancel sheet</button>
       <button type="button" onClick={() => onConfirm({})}>confirm sheet</button>
@@ -108,6 +116,9 @@ import { setNet } from "./netStatus";
 beforeEach(() => {
   resetLocationSessionForTests();
   localStorage.clear();
+  state.deliveryPending = false;
+  state.queueListeners.clear();
+  state.notifySuccess.mockReset();
   state.arrivalAlert.mockReset().mockResolvedValue(false);
 });
 
@@ -844,8 +855,29 @@ describe("a delivery that does not go as planned", () => {
     state.deliver.mockRejectedValue(new Error("Have the receiver sign, or say why they did not."));
     await openSheet(trip("in_transit"));
     fireEvent.click(screen.getByRole("button", { name: "confirm sheet with a problem" }));
-    expect(await screen.findByText(/Have the receiver sign/)).toBeInTheDocument();
+    expect(await screen.findByText(/sheet error: Have the receiver sign/)).toBeInTheDocument();
+    expect(screen.getByText("delivery sheet")).toBeInTheDocument();
     expect(screen.queryByText(/report form/)).toBeNull();
+    expect(state.notifySuccess).not.toHaveBeenCalled();
+  });
+
+  it("locks a delivery saved offline and restores that state after the screen remounts", async () => {
+    state.deliver.mockResolvedValue({ queued: true });
+    await openSheet(trip("in_transit"));
+    fireEvent.click(screen.getByRole("button", { name: "add proof" }));
+    fireEvent.click(screen.getByRole("button", { name: "confirm sheet" }));
+
+    const saved = await screen.findByRole("button", { name: "Delivery saved · waiting to sync" });
+    expect(saved).toBeDisabled();
+    expect(screen.queryByText("delivery sheet")).toBeNull();
+    expect(state.notifySuccess).not.toHaveBeenCalled();
+
+    cleanupScreen();
+    state.deliveryPending = true;
+    state.trip.mockResolvedValue(trip("in_transit"));
+    render(<DriverTripScreen tripId={41} onBack={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Delivery saved · waiting to sync" })).toBeDisabled();
+    expect(screen.getByText(/you do not need to confirm it again/i)).toBeInTheDocument();
   });
 
   it("couldn't deliver opens the not-delivered form, and files no delivery", async () => {

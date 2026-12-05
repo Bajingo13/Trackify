@@ -27,7 +27,7 @@ import { mapsHref } from "./mapsHref";
 import { drivenLabel, useBreakReminder, writeBreak } from "./breakReminder";
 import DriverLoader from "./DriverLoader";
 import { useHeld } from "./useHeld";
-import { onQueueChange, pendingCount } from "./offlineQueue";
+import { hasPendingDelivery, onQueueChange, pendingCount } from "./offlineQueue";
 import { getNetState, useNetStatus } from "./netStatus";
 import { cachedTrip, saveTrip, savedAtLabel } from "./tripCache";
 import NetSign from "./NetSign";
@@ -58,6 +58,10 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingPings, setPendingPings] = useState(0);
+  // null while IndexedDB is checked: completion stays locked for that brief
+  // window so a remounted offline delivery cannot be submitted twice.
+  const [deliveryPending, setDeliveryPending] = useState(null);
+  const deliveryPendingRef = useRef(false);
 
   // Two views of one run: its details, and the active route. They are one screen
   // because they share the location watcher and the trip itself; the phone's
@@ -218,6 +222,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   const [odoSheet, setOdoSheet] = useState(null); // "start" | "end" | null
   const odoNeeded = (kind) => needsOdometerReading(trip, localOdometer(currentDriverId(), tripId), kind);
   const openDelivery = () => {
+    if (deliveryPending !== false) return;
     if (odoNeeded("end")) { setOdoSheet("end"); return; }
     setPodOpen(true);
   };
@@ -261,6 +266,24 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       off();
     };
   }, [session.pings]);
+
+  // A delivery parked in IndexedDB is already filed from the driver's point
+  // of view. Restore that state after a remount, prevent a second submission,
+  // and refresh the trip as soon as replay removes the saved record.
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      const next = await hasPendingDelivery(currentDriverId(), tripId);
+      if (!active) return;
+      const replayed = deliveryPendingRef.current && !next;
+      deliveryPendingRef.current = next;
+      setDeliveryPending(next);
+      if (replayed) void load();
+    };
+    const off = onQueueChange(refresh);
+    void refresh();
+    return () => { active = false; off(); };
+  }, [tripId, load]);
 
   // ---- location sharing ----
   // It runs for the whole app (locationSession.js), so leaving this screen, or
@@ -349,15 +372,26 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   const [filingExpense, setFilingExpense] = useState(false);
 
   const confirmDelivery = async (form, { withProblem = false } = {}) => {
-    const done = await act(() => driverDeliver(tripId, form), undefined, "Completing your delivery");
+    let result = null;
+    const done = await act(async () => {
+      result = await driverDeliver(tripId, form);
+    }, undefined, "Completing your delivery");
+    // Keep the evidence and the sheet in place when the server rejects the
+    // delivery. The error is rendered inside the sheet, where the driver is.
+    if (!done) return;
+
+    const queued = Boolean(result?.queued);
     setPodOpen(false);
-    if (done) setPodDraft({});
+    deliveryPendingRef.current = queued;
+    setDeliveryPending(queued);
+    if (!queued) setPodDraft({});
     // short, damaged or the wrong item: reported now, after the delivery it belongs to
-    if (done && withProblem) setReporting(OUTCOMES.delivered_with_issue);
+    if (withProblem) setReporting(OUTCOMES.delivered_with_issue);
     // Filing a delivery is the one irreversible thing on this screen. It
     // should be felt as well as seen, because a driver doing it one-handed at
     // a loading bay may not be looking at the screen when it lands.
-    notifySuccess();
+    if (queued) tap("light");
+    else notifySuccess();
   };
 
   /*
@@ -372,14 +406,14 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       if (atDropoff) setAtDropoff(null);
       return;
     }
-    if (podOpen || announced.has(trip.id) || !hasArrived(myPos, trip)) return;
+    if (podOpen || deliveryPending !== false || announced.has(trip.id) || !hasArrived(myPos, trip)) return;
     announced.add(trip.id);
     setAtDropoff({ place: splitPlace(trip.destination).title });
     openDelivery();
     tap("heavy");
     notifySuccess();
     void showArrivalNotification({ tripId: trip.id });
-  }, [myPos, trip, podOpen, atDropoff]);
+  }, [myPos, trip, podOpen, deliveryPending, atDropoff]);
 
   /** Reaching the next stop, stamped with where the truck is as the button is pressed. */
   async function arriveAtStop(stop) {
@@ -429,6 +463,8 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   if (drivenGeom) routes.push({ id: "driven", geometry: drivenGeom, color: "#2563eb", width: 5 });
 
   const live = trip.status === "in_transit";
+  const deliveryActionText = deliveryPending ? "Saved · syncing" : "I’ve Delivered";
+  const deliveryActionLabel = deliveryPending ? "Delivery saved · waiting to sync" : undefined;
   // "Paused" / "Pause requested" in place of "in transit" while a pause holds the run
   // the same badge as Today's list and History: one status vocabulary
   const pill = tripBadge(trip.status, pause?.status);
@@ -630,7 +666,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
     />
   );
   // the way to report it, from the delivery sheet — not twice, and not on top of a pause
-  const canReportNotDelivered = trip.status === "in_transit" && !pause && notDelivered?.state !== "waiting";
+  const canReportNotDelivered = trip.status === "in_transit" && deliveryPending === false && !pause && notDelivered?.state !== "waiting";
 
   const backIcon = (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -749,6 +785,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
           place={atDropoff?.place}
           arrived={Boolean(atDropoff)}
           busy={busy}
+          error={err}
           signatureRequired={Boolean(trip.signatureRequired)}
           draft={podDraft}
           onDraftChange={(patch) => setPodDraft((current) => ({ ...current, ...patch }))}
@@ -975,13 +1012,19 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
             {live && !podOpen && pausedButton}
             {live && !podOpen && !pausedButton && (nextStop ? (
               <div className="dr-actions-2">
-                <button className="dr-btn ghost" disabled={busy} onClick={openDelivery}>I&rsquo;ve Delivered</button>
+                <button className={deliveryPending ? "dr-btn dr-delivery-pending" : "dr-btn ghost"}
+                        aria-label={deliveryActionLabel} disabled={busy || deliveryPending !== false} onClick={openDelivery}>
+                  {deliveryActionText}
+                </button>
                 <button className="dr-btn" disabled={busy || arriving} onClick={() => arriveAtStop(nextStop)}>
                   {arriving ? "Saving…" : "Arrived at stop"}
                 </button>
               </div>
             ) : (
-              <button className="dr-btn ok" disabled={busy} onClick={openDelivery}>I&rsquo;ve Delivered</button>
+              <button className={deliveryPending ? "dr-btn dr-delivery-pending" : "dr-btn ok"}
+                      aria-label={deliveryActionLabel} disabled={busy || deliveryPending !== false} onClick={openDelivery}>
+                {deliveryActionText}
+              </button>
             ))}
             {trip.status === "assigned" && <div className="dr-waiting">Waiting for dispatch to release this trip.</div>}
           </div>
@@ -1009,6 +1052,13 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
       </div>
 
       {overlays}
+
+      {deliveryPending && (
+        <div className="dr-note dr-delivery-saved" role="status">
+          <span aria-hidden="true">✓</span>
+          <span><strong>Delivery saved on this phone.</strong> Waiting to sync automatically; you do not need to confirm it again.</span>
+        </div>
+      )}
 
       {/* The run itself: the truck and where the run has got to. */}
       <div className="dr-block dr-hero">
@@ -1153,8 +1203,9 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
           {startButton}
           {trip.status === "in_transit" && !podOpen && !hasMap && pausedButton}
           {trip.status === "in_transit" && !podOpen && !hasMap && !pausedButton && (
-            <button className="dr-btn ok" disabled={busy} onClick={openDelivery}>
-              I&rsquo;ve Delivered
+            <button className={deliveryPending ? "dr-btn dr-delivery-pending" : "dr-btn ok"}
+                    aria-label={deliveryActionLabel} disabled={busy || deliveryPending !== false} onClick={openDelivery}>
+              {deliveryActionText}
             </button>
           )}
           {trip.status === "assigned" && (
