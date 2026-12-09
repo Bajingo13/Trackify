@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import db from "../../config/db.js";
 import {
-  actualKm, correctReading, createForDriver, odometerGate, readKm, END_REQUIRED, START_REQUIRED, MAX_TRIP_KM,
+  actualKm, correctReading, createForDriver, odometerGate, readKm, readingsForOffice,
+  END_REQUIRED, START_REQUIRED, MAX_TRIP_KM,
 } from "./odometer.service.js";
 import { deliverTrip, startTrip } from "../driver-app/driver.controller.js";
 import { up as migrate061 } from "../../../migrations/061_odometer_readings.js";
@@ -14,13 +15,17 @@ let refs = 0;
 const ref = () => `odo-0000000000-${(refs += 1)}`;
 
 /** A stand-in database: one trip, its readings, the vehicle's odometer, and the company's rule. */
-function fakeDb({ required = true, status = "released", vehicleOdometer = 120000 } = {}) {
-  const s = { required, status, vehicleOdometer, readings: [], tripUpdates: 0, inspectionRequired: false };
+function fakeDb({ required = true, status = "released", vehicleOdometer = 120000, distanceSummary = null } = {}) {
+  const s = { required, status, vehicleOdometer, distanceSummary, readings: [], queries: [], tripUpdates: 0, inspectionRequired: false };
   const row = (r) => ({ reading_id: r.id, kind: r.kind, value_km: r.value, corrected_value_km: r.corrected ?? null, captured_at: new Date(), photo_path: r.photo || null, corrected_at: null, correction_reason: null });
   const run = async (sql, params = []) => {
     const q = sql.replace(/\s+/g, " ").trim();
+    s.queries.push({ sql: q, params });
     if (q.includes("require_odometer AS required")) return [[{ required: s.required ? 1 : 0 }]];
     if (q.includes("require_pre_trip_inspection AS required")) return [[{ required: 0 }]];
+    if (q.includes("actual_distance_km") && q.includes("FROM trip_tickets WHERE trip_ticket_id")) {
+      return [[{ trip_ticket_id: 55, ...(s.distanceSummary || {}) }]];
+    }
     if (q.includes("FROM trip_odometer_readings WHERE trip_ticket_id = ?")) return [s.readings.map(row)];
     if (q.includes("FROM trip_odometer_readings WHERE driver_id = ? AND client_ref = ?")) {
       const r = s.readings.find((x) => x.driver === params[0] && x.ref === params[1]);
@@ -89,6 +94,31 @@ test("the distance driven comes from the corrected figures, and only once both e
   assert.equal(actualKm({ start: { effectiveKm: 1000 }, end: { effectiveKm: 1250.5 } }), 250.5);
   assert.equal(actualKm({ start: { effectiveKm: 1000 }, end: null }), null);
   assert.equal(actualKm({ start: null, end: { effectiveKm: 1000 } }), null);
+});
+
+test("the office sees the stored distance source and GPS quality, not an unexplained number", async () => {
+  const f = fakeDb({
+    distanceSummary: {
+      actual_distance_km: "20.6",
+      distance_source: "planned_route",
+      gps_points_total: 122,
+      gps_points_used: 1,
+      gps_points_ignored: 121,
+      distance_calculated_at: "2026-12-09T08:00:00.000Z",
+    },
+  });
+  const restore = f.install();
+  try {
+    const result = await readingsForOffice({ companyId: 7, tripId: 55 });
+    assert.deepEqual(result.distance, {
+      km: 20.6,
+      source: "planned_route",
+      calculatedAt: "2026-12-09T08:00:00.000Z",
+      gps: { total: 122, used: 1, ignored: 121 },
+    });
+  } finally {
+    restore();
+  }
 });
 
 test("the start reading is taken before Start, and moves the vehicle's odometer forward", async () => {
@@ -268,6 +298,10 @@ test("Fleet corrects a reading with a reason; the driver's figure is kept", asyn
     assert.deepEqual(done, { tripId: 55, kind: "start", from: 12015, to: 120150 });
     assert.equal(f.s.readings[0].value, 12015, "the driver's figure stays");
     assert.equal(f.s.readings[0].corrected, 120150);
+    const summary = f.s.queries.find((q) => q.sql.includes("SET actual_distance_km") && q.sql.includes("distance_source = 'driver_odometer'"));
+    assert.ok(summary);
+    assert.match(summary.sql, /trip_ticket_id = \? AND company_id = \?/);
+    assert.deepEqual(summary.params, [250.0, 55, 7]);
   } finally {
     restore();
   }

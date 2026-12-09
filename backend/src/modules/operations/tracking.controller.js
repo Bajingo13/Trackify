@@ -172,14 +172,19 @@ async function addTrackingPoint(
     recordedAt
   } = req.body;
 
-  if (
-    latitude === undefined ||
-    longitude === undefined
-  ) {
+  if (latitude === undefined || longitude === undefined) {
     return res.status(400).json({
       success: false,
-      message:
-        "Latitude and longitude are required."
+      message: "Location is unavailable. Turn Location on, then try again."
+    });
+  }
+
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({
+      success: false,
+      message: "The phone sent an invalid location. Turn Location off and on, then try again."
     });
   }
 
@@ -262,8 +267,8 @@ async function addTrackingPoint(
         driver_id,
         vehicle_id,
 
-        latitude,
-        longitude,
+        lat,
+        lng,
 
         speed_kph,
         heading,
@@ -304,8 +309,8 @@ async function addTrackingPoint(
   publish(companyId, branchId, {
     type: "trip:location",
     tripId,
-    lat: Number(latitude),
-    lng: Number(longitude),
+    lat,
+    lng,
     speedKph: speedKph ?? null,
     heading: heading ?? null,
     recordedAt: new Date().toISOString(),

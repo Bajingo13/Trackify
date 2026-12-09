@@ -155,3 +155,73 @@ export function haversineKm(p1, p2) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+/**
+ * Distance represented by a GPS trail after removing fixes that cannot safely
+ * contribute to a vehicle odometer. Missing accuracy is accepted for older
+ * rows; a recorded poor accuracy is not. A jump is accepted only when the
+ * elapsed time makes it possible at road speed.
+ */
+export function analyseTrail(points, {
+  maxAccuracyMeters = 100,
+  maxSpeedKph = 160,
+} = {}) {
+  const source = Array.isArray(points) ? points : [];
+  const usable = source
+    .map((p) => {
+      const recordedAt = p?.recorded_at ?? p?.at;
+      return {
+      lat: Number(p?.latitude ?? p?.lat),
+      lng: Number(p?.longitude ?? p?.lng),
+      accuracy: (p?.accuracy_meters ?? p?.accuracyMeters) == null
+        ? null
+        : Number(p.accuracy_meters ?? p.accuracyMeters),
+      at: recordedAt == null ? Number.NaN : new Date(recordedAt).getTime(),
+      };
+    })
+    .filter((p) => (
+      Number.isFinite(p.lat)
+      && Number.isFinite(p.lng)
+      && Math.abs(p.lat) <= 90
+      && Math.abs(p.lng) <= 180
+      && (p.accuracy == null || (Number.isFinite(p.accuracy) && p.accuracy >= 0 && p.accuracy <= maxAccuracyMeters))
+      && Number.isFinite(p.at)
+    ));
+
+  if (usable.length === 0) {
+    return { distanceKm: 0, totalPoints: source.length, usedPoints: 0, ignoredPoints: source.length };
+  }
+
+  let km = 0;
+  let previous = usable[0];
+  let usedPoints = 1;
+  for (let i = 1; i < usable.length; i += 1) {
+    const current = usable[i];
+    const segmentKm = haversineKm(previous, current);
+    const elapsedHours = (current.at - previous.at) / 3_600_000;
+
+    // Repeated fixes add nothing. Keep the newer timestamp so the speed of the
+    // next real movement is measured from when the truck last reported here.
+    if (segmentKm < 0.001) {
+      if (current.at >= previous.at) previous = current;
+      continue;
+    }
+
+    // Same-time, out-of-order, or physically impossible jumps are GPS noise.
+    // Do not advance `previous`: the next good fix is compared with the last
+    // point the trail could actually have reached.
+    if (elapsedHours <= 0 || segmentKm / elapsedHours > maxSpeedKph) continue;
+
+    km += segmentKm;
+    usedPoints += 1;
+    previous = current;
+  }
+  return {
+    distanceKm: km,
+    totalPoints: source.length,
+    usedPoints,
+    ignoredPoints: Math.max(0, source.length - usedPoints),
+  };
+}
+
+export const filteredTrailKm = (points, options) => analyseTrail(points, options).distanceKm;

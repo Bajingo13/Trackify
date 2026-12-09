@@ -212,10 +212,27 @@ export async function createForDriver({ driver, tripId, input, file = null }) {
 
 /** A trip's readings, for the office. */
 export async function readingsForOffice({ companyId, tripId }) {
-  const [[trip]] = await db.execute("SELECT trip_ticket_id FROM trip_tickets WHERE trip_ticket_id = ? AND company_id = ? LIMIT 1", [tripId, companyId]);
+  const [[trip]] = await db.execute(
+    `SELECT trip_ticket_id, actual_distance_km, distance_source,
+            gps_points_total, gps_points_used, gps_points_ignored, distance_calculated_at
+       FROM trip_tickets WHERE trip_ticket_id = ? AND company_id = ? LIMIT 1`,
+    [tripId, companyId]
+  );
   if (!trip) return null;
   const readings = await readingsFor(db, tripId);
-  return { ...readings, actualKm: actualKm(readings) };
+  const measured = actualKm(readings);
+  const storedSource = trip.distance_source || null;
+  const distance = storedSource || measured != null ? {
+    km: trip.actual_distance_km == null ? measured : Number(trip.actual_distance_km),
+    source: storedSource || "driver_odometer",
+    calculatedAt: trip.distance_calculated_at || null,
+    gps: storedSource === "driver_odometer" ? null : {
+      total: Number(trip.gps_points_total || 0),
+      used: Number(trip.gps_points_used || 0),
+      ignored: Number(trip.gps_points_ignored || 0),
+    },
+  } : null;
+  return { ...readings, actualKm: measured, distance };
 }
 
 /** The stored dashboard photo for one reading, or null. */
@@ -252,11 +269,13 @@ export async function correctReading({ companyId, id, userId, valueKm, reason })
     // the corrected pair must still make sense
     const readings = await readingsFor(conn, row.trip_ticket_id);
     const other = row.kind === "start" ? readings.end : readings.start;
+    let correctedDistance = null;
     if (other) {
       const start = row.kind === "start" ? value : other.effectiveKm;
       const end = row.kind === "end" ? value : other.effectiveKm;
       if (end < start) throw fail(400, "With this correction the end reading would be lower than the start.");
       if (end - start > MAX_TRIP_KM) throw fail(400, `With this correction the trip would be more than ${MAX_TRIP_KM} km.`);
+      correctedDistance = Math.round((end - start) * 10) / 10;
     }
 
     await conn.execute(
@@ -266,6 +285,15 @@ export async function correctReading({ companyId, id, userId, valueKm, reason })
       [value, userId, why.slice(0, 500), id]
     );
     await advanceVehicleOdometer(conn, { vehicleId: row.vehicle_id, companyId, value });
+    if (correctedDistance != null) {
+      await conn.execute(
+        `UPDATE trip_tickets
+            SET actual_distance_km = ?, distance_calculated_at = NOW()
+          WHERE trip_ticket_id = ? AND company_id = ?
+            AND distance_source = 'driver_odometer'`,
+        [correctedDistance, row.trip_ticket_id, companyId]
+      );
+    }
     await conn.commit();
     return { tripId: row.trip_ticket_id, kind: row.kind, from: before, to: value };
   } catch (e) {

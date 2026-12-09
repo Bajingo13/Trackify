@@ -23,6 +23,21 @@ const fmtWhen = (v) => {
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
+const DISTANCE_SOURCE = {
+  driver_odometer: {
+    label: "Driver odometer",
+    detail: "Calculated from the driver's start and end dashboard readings.",
+  },
+  filtered_gps: {
+    label: "Filtered GPS",
+    detail: "Calculated from reliable GPS points; inaccurate readings and impossible jumps were ignored.",
+  },
+  planned_route: {
+    label: "Planned route fallback",
+    detail: "The GPS trail did not contain enough reliable points, so the planned route was used.",
+  },
+};
+
 function DashboardPhoto({ reading }) {
   const [src, setSrc] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -125,7 +140,7 @@ export default function OdometerPanel({ tripId }) {
   const load = useCallback(() => getTripOdometer(tripId).then(setData).catch(() => setData(null)), [tripId]);
   useEffect(() => { load(); }, [load]);
 
-  if (!data || (!data.start && !data.end)) return null;
+  if (!data || (!data.start && !data.end && !data.distance)) return null;
 
   const correct = async (id, value, reason) => {
     await correctOdometerReading(id, value, reason);
@@ -133,6 +148,12 @@ export default function OdometerPanel({ tripId }) {
     await load();
   };
   const canCorrect = can("vehicle.manage");
+  const shownDistance = data.distance?.km ?? data.actualKm;
+  const source = DISTANCE_SOURCE[data.distance?.source] || null;
+  const gps = data.distance?.gps;
+  const sourceDetail = data.distance?.source === "driver_odometer" && shownDistance == null
+    ? "The end dashboard reading was recorded, but the start reading is missing, so distance cannot be calculated."
+    : source?.detail;
 
   return (
     <section className="ops-card" style={{ padding: "var(--s-4)" }} aria-label="Odometer">
@@ -144,8 +165,22 @@ export default function OdometerPanel({ tripId }) {
         <ReadingRow label="End reading" reading={data.end} canCorrect={canCorrect} onCorrect={correct} />
         <div className="tk-detail-row">
           <span className="tk-detail-label">Distance driven</span>
-          <span className="tk-detail-value">{data.actualKm != null ? fmtKm(data.actualKm) : "Once both readings are in"}</span>
+          <span className="tk-detail-value">{shownDistance != null ? fmtKm(shownDistance) : "Not available"}</span>
         </div>
+        {source && (
+          <div style={{ padding: "10px 0", display: "grid", gap: 4 }}>
+            <div className="tk-detail-row" style={{ borderBottom: 0, padding: 0 }}>
+              <span className="tk-detail-label">Distance source</span>
+              <span className="tk-detail-value"><strong>{source.label}</strong></span>
+            </div>
+            <p style={{ margin: 0, color: "var(--text-2)", fontSize: "var(--fs-12)", lineHeight: 1.45 }}>
+              {sourceDetail}
+              {gps && data.distance.source === "filtered_gps"
+                ? ` ${gps.used} of ${gps.total} GPS points used; ${gps.ignored} ignored.`
+                : ""}
+            </p>
+          </div>
+        )}
       </div>
     </section>
   );

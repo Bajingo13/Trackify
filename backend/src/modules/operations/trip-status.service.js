@@ -1,10 +1,10 @@
 import db from "../../config/db.js";
-import { haversineKm } from "./geo.service.js";
+import { analyseTrail } from "./geo.service.js";
 import { publish } from "../../realtime/hub.js";
 import { recordAudit } from "../../shared/audit.js";
 import { endForTrip } from "../support/pause.service.js";
 import { startGate } from "../fleet/inspection.service.js";
-import { readingsFor } from "../fleet/odometer.service.js";
+import { actualKm, readingsFor } from "../fleet/odometer.service.js";
 import { settleOnDelivery } from "./deliveryReports.service.js";
 
 /**
@@ -142,29 +142,47 @@ export async function runTransition(req, res, key, remarks = null, { beforeCommi
       // A trip with the driver's end odometer reading has already moved the
       // vehicle's odometer to it (fleet/odometer.service.js); adding the GPS
       // distance on top would count the same kilometres twice.
-      const { end: endReading } = asg?.vehicle_id ? await readingsFor(conn, tripId) : { end: null };
-      if (asg?.vehicle_id && !endReading) {
+      const readings = asg?.vehicle_id ? await readingsFor(conn, tripId) : { start: null, end: null };
+      let distanceKm = readings.end ? actualKm(readings) : null;
+      let distanceSource = readings.end ? "driver_odometer" : null;
+      let gps = { totalPoints: 0, usedPoints: 0, ignoredPoints: 0 };
+
+      if (asg?.vehicle_id && !readings.end) {
         const [pts] = await conn.execute(
-          `SELECT latitude, longitude FROM trip_tracking_points
+          `SELECT latitude, longitude, accuracy_meters, recorded_at FROM trip_tracking_points
            WHERE trip_ticket_id = ? ORDER BY recorded_at ASC`,
           [tripId]
         );
-        let km = 0;
-        for (let i = 1; i < pts.length; i += 1) {
-          km += haversineKm(
-            { lat: Number(pts[i - 1].latitude), lng: Number(pts[i - 1].longitude) },
-            { lat: Number(pts[i].latitude), lng: Number(pts[i].longitude) }
-          );
+        gps = analyseTrail(pts);
+        if (gps.distanceKm >= 0.5) {
+          distanceKm = Math.round(gps.distanceKm * 10) / 10;
+          distanceSource = "filtered_gps";
+        } else {
+          distanceKm = Number(rows[0].route_distance_km) || null;
+          distanceSource = distanceKm ? "planned_route" : null;
         }
-        if (km < 0.5) km = Number(rows[0].route_distance_km) || 0;
-        km = Math.round(km * 10) / 10;
-        if (km > 0) {
+        if (distanceKm > 0) {
           await conn.execute(
             `UPDATE vehicles SET odometer = odometer + ? WHERE vehicle_id = ?`,
-            [km, asg.vehicle_id]
+            [distanceKm, asg.vehicle_id]
           );
         }
       }
+
+      await conn.execute(
+        `UPDATE trip_tickets
+            SET actual_distance_km = ?, distance_source = ?,
+                gps_points_total = ?, gps_points_used = ?, gps_points_ignored = ?,
+                distance_calculated_at = NOW()
+          WHERE trip_ticket_id = ? AND company_id = ? AND branch_id = ?`,
+        [
+          distanceKm, distanceSource,
+          readings.end ? null : gps.totalPoints,
+          readings.end ? null : gps.usedPoints,
+          readings.end ? null : gps.ignoredPoints,
+          tripId, companyId, branchId,
+        ]
+      );
     }
 
     await conn.execute(

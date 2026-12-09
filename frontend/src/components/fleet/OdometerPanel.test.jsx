@@ -49,6 +49,44 @@ describe("the odometer on a trip", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("shows a filtered GPS distance with a concise quality summary", async () => {
+    state.get.mockResolvedValue({
+      start: null,
+      end: null,
+      actualKm: null,
+      distance: { km: 24.8, source: "filtered_gps", gps: { total: 122, used: 119, ignored: 3 } },
+    });
+    render(<OdometerPanel tripId={41} />);
+    expect(await screen.findByText("24.8 km")).toBeInTheDocument();
+    expect(screen.getByText("Filtered GPS")).toBeInTheDocument();
+    expect(screen.getByText(/119 of 122 GPS points used; 3 ignored/)).toBeInTheDocument();
+  });
+
+  it("labels a planned route fallback without pretending it is measured GPS", async () => {
+    state.get.mockResolvedValue({
+      start: null,
+      end: null,
+      actualKm: null,
+      distance: { km: 20.6, source: "planned_route", gps: { total: 122, used: 1, ignored: 121 } },
+    });
+    render(<OdometerPanel tripId={41} />);
+    expect(await screen.findByText("20.6 km")).toBeInTheDocument();
+    expect(screen.getByText("Planned route fallback")).toBeInTheDocument();
+    expect(screen.getByText(/GPS trail did not contain enough reliable points/)).toBeInTheDocument();
+  });
+
+  it("does not claim a driver distance was calculated when the start reading is missing", async () => {
+    state.get.mockResolvedValue({
+      start: null,
+      end: reading(2, "end", 120400),
+      actualKm: null,
+      distance: { km: null, source: "driver_odometer", gps: null },
+    });
+    render(<OdometerPanel tripId={41} />);
+    expect(await screen.findByText("Not available")).toBeInTheDocument();
+    expect(screen.getByText(/start reading is missing/)).toBeInTheDocument();
+  });
+
   it("keeps the driver's figure on show next to a correction, with its reason", async () => {
     state.get.mockResolvedValue({
       start: reading(1, "start", 12015, { correctedValueKm: 120150, effectiveKm: 120150, correctedAt: "2026-10-26T08:00:00", correctionReason: "Missed a digit" }),
