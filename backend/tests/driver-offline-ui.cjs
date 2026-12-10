@@ -19,20 +19,14 @@ const API = "http://localhost:5000";
 const PORT = 9466;
 const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const RECEIPT = path.resolve(__dirname, "receipt.png");
-// a trip the driver below is on and can still add expenses to
-const FIXTURE = process.env.TRACKIFY_TEST_TRIP || "DVO-2026-0022";
 const MARKER = "OR-OFFLINE-1";
-// The seeded demo PIN. A dev database where the office has since set a new one
-// passes it in, rather than the test resetting a real driver's PIN.
-const DRIVER = process.env.TRACKIFY_TEST_DRIVER || "DRV-001";
-const DRIVER_PIN = process.env.TRACKIFY_TEST_DRIVER_PIN || "1234";
-let arrangedUpdatedAt = null;
+let fixtureState = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log(`ok    ${n}`); } else { fail++; console.log(`FAIL  ${n} ${x}`); } };
 
-const db = () => mysql.createConnection({
+const db = () => mysql.createPool({
   host: process.env.DB_HOST, user: process.env.DB_USER,
   password: process.env.DB_PASSWORD, database: process.env.DB_NAME,
   port: Number(process.env.DB_PORT) || 3306,
@@ -40,33 +34,26 @@ const db = () => mysql.createConnection({
 
 async function arrange() {
   const c = await db();
-  const [[row]] = await c.execute("SELECT updated_at FROM trip_tickets WHERE ticket_no = ?", [FIXTURE]);
-  await c.execute("UPDATE trip_tickets SET updated_at = NOW() WHERE ticket_no = ?", [FIXTURE]);
-  await c.end();
-  return row ? row.updated_at : null;
+  try {
+    const { prepareDriverFixture } = await import("./_driver-fixture.mjs");
+    return await prepareDriverFixture(c);
+  } finally {
+    await c.end();
+  }
 }
-async function restore(original) {
+async function restore() {
   const c = await db();
-  if (original) await c.execute("UPDATE trip_tickets SET updated_at = ? WHERE ticket_no = ?", [original, FIXTURE]);
-  await c.execute("DELETE FROM trip_expenses WHERE receipt_no = ?", [MARKER]);
-  await c.end();
-}
-
-/*
- * A fresh browser is a phone the system has never seen, and sign-in would wait
- * for an emailed code. Trust the shared test phone instead (_context.mjs), which
- * leaves a driver who already has a real trusted phone untouched.
- */
-async function testPhone() {
-  const { trustTestPhone } = await import("./_context.mjs");
-  const c = await db();
-  try { return await trustTestPhone(c, DRIVER); } finally { await c.end(); }
+  try {
+    const { prepareDriverFixture } = await import("./_driver-fixture.mjs");
+    await prepareDriverFixture(c);
+  } finally {
+    await c.end();
+  }
 }
 
 async function main() {
-  const phone = await testPhone();
-  if (phone.missing) { console.error(phone.missing); process.exitCode = 2; return; }
-  arrangedUpdatedAt = await arrange();
+  fixtureState = await arrange();
+  const phone = { key: fixtureState.phoneKey };
   const chrome = spawn(CHROME, [
     `--remote-debugging-port=${PORT}`, "--headless=new", "--disable-gpu", "--hide-scrollbars",
     `--user-data-dir=${process.env.TEMP}/offqa-${Date.now()}`, "--window-size=430,900", "about:blank",
@@ -83,12 +70,25 @@ async function main() {
   let id = 0; const pending = new Map();
   ws.on("message", (raw) => {
     const m = JSON.parse(raw.toString());
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    if (m.id && pending.has(m.id)) {
+      const request = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) request.reject(new Error(`${request.method}: ${m.error.message}`));
+      else request.resolve(m.result);
+    }
   });
-  await new Promise((r) => ws.on("open", r));
+  ws.on("close", () => {
+    for (const request of pending.values()) request.reject(new Error("Chrome debugging socket closed"));
+    pending.clear();
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Chrome debugging socket did not open")), 5000);
+    ws.once("open", () => { clearTimeout(timer); resolve(); });
+    ws.once("error", (error) => { clearTimeout(timer); reject(error); });
+  });
   const send = (method, params = {}) => new Promise((res, rej) => {
     const i = ++id;
-    pending.set(i, (m) => (m.error ? rej(new Error(method + ": " + m.error.message)) : res(m.result)));
+    pending.set(i, { resolve: res, reject: rej, method });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
   const evalJs = async (e, awaitPromise = false) => {
@@ -116,7 +116,7 @@ async function main() {
         el.dispatchEvent(new Event("input", { bubbles: true }));
       };
       const i = [...document.querySelectorAll("input")];
-      set(i[0], ${JSON.stringify(DRIVER)}); set(i[1], ${JSON.stringify(DRIVER_PIN)});
+      set(i[0], ${JSON.stringify(fixtureState.employeeNo)}); set(i[1], ${JSON.stringify(fixtureState.pin)});
       const b = [...document.querySelectorAll("button")].find(x => /sign in|log ?in|continue/i.test(x.textContent));
       if (b) b.click();
       return 1;
@@ -220,8 +220,8 @@ async function main() {
   check("the slow notice does not repeat while the link stays slow", await evalJs(`/Slow Connection/.test(document.body.innerText)`) === false);
   await setOffline(false);
 
-  await restore(arrangedUpdatedAt);
-  arrangedUpdatedAt = null;
+  await restore();
+  fixtureState = null;
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   ws.close(); chrome.kill();
   await sleep(250);
@@ -239,21 +239,20 @@ async function countOnServer() {
   return (list.data || []).filter((e) => e.receiptNo === MARKER).length;
 }
 
-// A run stopped from outside (Ctrl+C, a timeout) still puts the fixture back:
-// on 21 Oct and again on 29 Oct a killed run left the trip's updated_at changed.
+// A run stopped from outside still returns the private test trip to its starting state.
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, async () => {
-    if (arrangedUpdatedAt) {
-      try { await restore(arrangedUpdatedAt); } catch { /* exiting anyway */ }
+    if (fixtureState) {
+      try { await restore(); } catch { /* exiting anyway */ }
     }
     process.exit(130);
   });
 }
 
 main().catch(async (e) => {
-  if (arrangedUpdatedAt) {
-    try { await restore(arrangedUpdatedAt); } catch { /* retain the original error */ }
-  }
   console.error("ERR", e.message);
   process.exitCode = 2;
+  if (fixtureState) {
+    try { await restore(); } catch { /* retain the original error */ }
+  }
 });

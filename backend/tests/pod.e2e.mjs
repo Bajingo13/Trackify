@@ -1,7 +1,7 @@
 /**
  * Proof of delivery, end to end.
  *
- * Arranges its own fixture: puts a trip into in_transit for the demo driver,
+ * Arranges its own fixture: puts a private test trip into in_transit,
  * confirms delivery with a receiver, a note, a position and a photo, then
  * checks what was actually stored — and puts the trip back afterwards.
  */
@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import db from "../src/config/db.js";
-import { trustTestPhone } from "./_context.mjs";
+import { prepareDriverFixture } from "./_driver-fixture.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = "http://localhost:5000";
@@ -19,33 +19,18 @@ const PHOTO = fs.readFileSync(path.join(__dirname, "receipt.png"));
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log(`ok    ${n}`); } else { fail++; console.log(`FAIL  ${n} ${x}`); } };
 
-// ---- fixture: a trip the demo driver is on, forced to in_transit ----
-const [[trip]] = await db.execute(
-  `SELECT tt.trip_ticket_id id, tt.ticket_no, tt.status
-     FROM trip_assignments ta
-     JOIN trip_tickets tt ON tt.trip_ticket_id = ta.trip_ticket_id
-     JOIN drivers d ON d.driver_id = ta.driver_id
-    WHERE d.employee_no = 'DRV-001' AND ta.is_current = TRUE
-    ORDER BY tt.trip_ticket_id LIMIT 1`
-);
-if (!trip) { console.error("no trip assigned to DRV-001"); process.exit(2); }
-// the driver's trusted phone, before anything is changed for the test
-const phone = await trustTestPhone(db, "DRV-001");
-if (phone.missing) { console.error(phone.missing); process.exit(2); }
-
-const original = trip.status;
-await db.execute("UPDATE trip_tickets SET status = 'in_transit' WHERE trip_ticket_id = ?", [trip.id]);
-await db.execute("DELETE FROM trip_pod WHERE trip_ticket_id = ?", [trip.id]);
+const fixture = await prepareDriverFixture(db);
+const trip = { id: fixture.tripId, ticket_no: fixture.ticketNo, status: fixture.status };
+const phone = { key: fixture.phoneKey };
 
 const restore = async () => {
-  await db.execute("DELETE FROM trip_pod WHERE trip_ticket_id = ?", [trip.id]);
-  await db.execute("UPDATE trip_tickets SET status = ? WHERE trip_ticket_id = ?", [original, trip.id]);
+  await prepareDriverFixture(db);
 };
 
 try {
   const dl = await fetch(`${API}/api/v1/driver/auth/login`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Driver-Device": phone.key },
-    body: JSON.stringify({ employeeNo: "DRV-001", pin: "1234" }),
+    body: JSON.stringify({ employeeNo: fixture.employeeNo, pin: fixture.pin }),
   });
   const dj = await dl.json();
   check("driver signs in", dl.ok && dj.data?.token);

@@ -10,7 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import db from "../src/config/db.js";
-import { operatingScope, trustTestPhone } from "./_context.mjs";
+import { operatingScope } from "./_context.mjs";
+import { prepareDriverFixture } from "./_driver-fixture.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API = "http://localhost:5000";
@@ -19,22 +20,9 @@ const PHOTO = fs.readFileSync(path.join(__dirname, "receipt.png"));
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log(`ok    ${n}`); } else { fail++; console.log(`FAIL  ${n} ${x}`); } };
 
-const [[trip]] = await db.execute(
-  `SELECT tt.trip_ticket_id id, tt.ticket_no, tt.status
-     FROM trip_assignments ta
-     JOIN trip_tickets tt ON tt.trip_ticket_id = ta.trip_ticket_id
-     JOIN drivers d ON d.driver_id = ta.driver_id
-    WHERE d.employee_no = 'DRV-001' AND ta.is_current = TRUE
-    ORDER BY tt.trip_ticket_id LIMIT 1`
-);
-if (!trip) { console.error("no trip for DRV-001"); process.exit(2); }
-// the driver's trusted phone, before anything is changed for the test
-const phone = await trustTestPhone(db, "DRV-001");
-if (phone.missing) { console.error(phone.missing); process.exit(2); }
-
-const originalStatus = trip.status;
-await db.execute("UPDATE trip_tickets SET status = 'in_transit' WHERE trip_ticket_id = ?", [trip.id]);
-await db.execute("DELETE FROM trip_pod WHERE trip_ticket_id = ?", [trip.id]);
+const fixture = await prepareDriverFixture(db);
+const trip = { id: fixture.tripId, ticket_no: fixture.ticketNo, status: fixture.status };
+const phone = { key: fixture.phoneKey };
 const [ins] = await db.execute(
   `INSERT INTO trip_stops (trip_ticket_id, stop_order, stop_type, location_name, latitude, longitude)
    VALUES (?, 98, 'waypoint', 'QA Visibility Stop', 7.05, 125.5)`,
@@ -43,16 +31,13 @@ const [ins] = await db.execute(
 const stopId = ins.insertId;
 
 const cleanup = async () => {
-  await db.execute("DELETE FROM trip_status_history WHERE trip_ticket_id = ? AND action = 'STOP_ARRIVED'", [trip.id]);
-  await db.execute("DELETE FROM trip_stops WHERE stop_id = ?", [stopId]);
-  await db.execute("DELETE FROM trip_pod WHERE trip_ticket_id = ?", [trip.id]);
-  await db.execute("UPDATE trip_tickets SET status = ? WHERE trip_ticket_id = ?", [originalStatus, trip.id]);
+  await prepareDriverFixture(db);
 };
 
 try {
   const dj = await (await fetch(`${API}/api/v1/driver/auth/login`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Driver-Device": phone.key },
-    body: JSON.stringify({ employeeNo: "DRV-001", pin: "1234" }),
+    body: JSON.stringify({ employeeNo: fixture.employeeNo, pin: fixture.pin }),
   })).json();
   const DH = { Authorization: `Bearer ${dj.data?.token}`, "X-Driver-Device": phone.key };
 
