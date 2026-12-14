@@ -94,6 +94,15 @@ describe("the driver's report inside an exception", () => {
     expect(await screen.findByText(/optional in an emergency/)).toBeInTheDocument();
   });
 
+  it("clearly tells the office that the driver cannot continue", async () => {
+    state.report.mockResolvedValue(reportOf(pause({ requestKind: "cannot_continue" })));
+    render(<DriverReportPanel exception={exception()} />);
+    expect(await screen.findByText("Driver cannot continue the trip")).toBeInTheDocument();
+    expect(screen.getByText("Stopped and needs instructions")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm driver stopped" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tell driver to continue" })).toBeDisabled();
+  });
+
   it("approves a pause with a note for the driver and a message for the customer, and tells the page", async () => {
     const onChanged = vi.fn();
     render(<DriverReportPanel exception={exception()} onChanged={onChanged} />);

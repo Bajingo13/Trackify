@@ -490,8 +490,8 @@ test("a ping off the globe is refused before anything is read or stored", async 
  * send from a resend: the trip's status, the POD (and whose it is), and one
  * stop. `writes` lists every statement that would change something.
  */
-function tripDb({ status = "in_transit", podDriverId = null, podPhoto = true, stop = null } = {}) {
-  const state = { status, podDriverId, podPhoto, stop, committed: 0 };
+function tripDb({ status = "in_transit", podDriverId = null, podPhoto = true, stop = null, safetyStop = false } = {}) {
+  const state = { status, podDriverId, podPhoto, stop, safetyStop, committed: 0 };
   const writes = [];
   const run = async (sql, params = []) => {
     if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) writes.push(sql.replace(/\s+/g, " ").trim());
@@ -499,6 +499,7 @@ function tripDb({ status = "in_transit", podDriverId = null, podPhoto = true, st
     if (sql.includes("SELECT tt.trip_ticket_id")) {
       return [[{ trip_ticket_id: 55, status: state.status, ticket_no: "QA-55", branch_id: 222 }]];
     }
+    if (sql.includes("request_kind = 'cannot_continue'")) return [state.safetyStop ? [{ id: 7 }] : []];
     if (sql.includes("FROM trip_pod")) {
       const mine = state.podDriverId != null && Number(params[1]) === Number(state.podDriverId);
       const photoOk = !sql.includes("photo_path IS NOT NULL") || state.podPhoto;
@@ -627,6 +628,23 @@ test("the server refuses a delivery without a POD photo before changing trip sta
   }
 });
 
+test("a modified driver client cannot complete a trip while an unable-to-continue report is active", async () => {
+  const t = tripDb({ status: "in_transit", safetyStop: true });
+  const restore = t.install();
+  try {
+    const res = responseCapture();
+    const photo = uploadedPhoto();
+    await deliverTrip(driverReq({ body: { receivedBy: "Ana Reyes" }, file: photo }), res);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.message, /office must clear/i);
+    assert.deepEqual(t.writes, []);
+    assert.equal(t.state.status, "in_transit");
+    assert.ok(await gone(photo.path));
+  } finally {
+    restore();
+  }
+});
+
 test("a delivery resend after the office closed the trip is still done, if the POD is this driver's", async () => {
   const t = tripDb({ status: "operationally_closed", podDriverId: 9 });
   const restore = t.install();
@@ -699,6 +717,24 @@ test("a stop reached by someone else, or never, is not taken as this driver's re
     } finally {
       restore();
     }
+  }
+});
+
+test("a modified driver client cannot record another stop during an unable-to-continue hold", async () => {
+  const t = tripDb({
+    status: "in_transit",
+    safetyStop: true,
+    stop: { stop_id: 88, location_name: "QA Stop", actual_arrival: null, arrived_by_driver_id: null },
+  });
+  const restore = t.install();
+  try {
+    const res = responseCapture();
+    await arriveAtStop(driverReq({ body: { lat: 7.1, lng: 125.6 } }), res);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.message, /office must clear/i);
+    assert.deepEqual(t.writes, []);
+  } finally {
+    restore();
   }
 });
 

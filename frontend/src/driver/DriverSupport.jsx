@@ -215,8 +215,8 @@ function SupportHub({ tab, onTab, onCompose, onPause, onOpen, onBack }) {
       <PushToggle />
 
       <div className="dr-help-tiles">
-        <Tile icon={Icons.pause} title="Pause delivery" sub="Breakdown, delay or incident on the road" onClick={onPause} />
-        <Tile icon={Icons.report} title="Report a problem" sub="A concern, pay, or help with the app" onClick={onCompose} />
+        <Tile icon={Icons.pause} title="Report a road problem" sub="Ask for a pause or tell us you cannot continue" onClick={onPause} />
+        <Tile icon={Icons.report} title="Other concern" sub="Pay, account, or help with the app" onClick={onCompose} />
         <Tile icon={Icons.emergency} title="Emergency" sub="Someone hurt or in danger" tone="danger" onClick={() => onPause("emergency")} />
         <Tile icon={Icons.faq} title="FAQs and guides" sub="Answers and troubleshooting" onClick={() => onTab("faq")} />
       </div>
@@ -787,6 +787,7 @@ export default function DriverSupport({ detail, onDetail, onBack, returnLabel = 
       <PauseForm
         tripId={detail.tripId}
         reason={detail.reason}
+        requestKind={detail.requestKind}
         onBack={() => onDetail(null)}
         onDone={() => { setTab("requests"); onDetail(null) }}
         onOpen={(ticketId) => onDetail({ ticketId })}
@@ -815,7 +816,7 @@ export default function DriverSupport({ detail, onDetail, onBack, returnLabel = 
       onTab={setTab}
       onBack={onBack}
       onCompose={() => onDetail({ compose: true })}
-      onPause={(reason) => onDetail({ pause: true, reason: typeof reason === "string" ? reason : undefined })}
+      onPause={(reason, requestKind) => onDetail({ pause: true, reason: typeof reason === "string" ? reason : undefined, requestKind })}
       onOpen={(id) => onDetail({ ticketId: id })}
     />
   )

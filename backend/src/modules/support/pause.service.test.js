@@ -93,6 +93,24 @@ test("an emergency is not made to stop and take photographs first", async () => 
   );
 });
 
+test("a driver who cannot continue can report it without typing a note or taking a photo", async () => {
+  await withDb(
+    (sql) => {
+      if (sql.includes("FROM trip_assignments")) return [[]];
+      throw new Error(`unexpected: ${sql}`);
+    },
+    async () => {
+      const result = await createForDriver({
+        driver,
+        tripId: 31,
+        input: { requestKind: "cannot_continue", reason: "breakdown" },
+        files: [],
+      });
+      assert.equal(result.status, 404, "the request reached the trip check without asking for more details");
+    }
+  );
+});
+
 test("a pause can only be asked for on the driver's own trip, and only once it is on the road", async () => {
   await withDb(
     (sql) => (sql.includes("FROM trip_assignments") ? [[]] : [[]]),
@@ -128,6 +146,31 @@ test("one pause at a time on a delivery, and the message says which kind is in t
       }
     );
   }
+});
+
+test("two requests racing for one trip are serialized before either can create a second alert", async () => {
+  let activeChecks = 0;
+  await withDb(
+    (sql) => {
+      if (sql.includes("FROM trip_assignments")) return [[{ id: 31, branchId: 3, status: "in_transit", tripNo: "TT-1" }]];
+      if (sql.includes("FROM trip_pauses WHERE trip_ticket_id")) {
+        activeChecks += 1;
+        return activeChecks === 1 ? [[]] : [[{ id: 7, status: "pending" }]];
+      }
+      if (sql.includes("FROM delivery_reports")) return [[]];
+      return [{}];
+    },
+    async (calls) => {
+      const result = await createForDriver({ driver, tripId: 31, input: valid, files: [photo()] });
+      assert.equal(result.status, 409);
+      assert.match(result.error, /already have a pause request waiting/);
+      const sqls = calls.map((c) => c.sql);
+      assert.ok(sqls.some((sql) => sql.startsWith("SELECT trip_ticket_id FROM trip_tickets") && sql.endsWith("FOR UPDATE")));
+      assert.ok(sqls.includes("ROLLBACK"));
+      assert.ok(!sqls.some((sql) => sql.startsWith("INSERT INTO support_tickets")));
+      assert.ok(!sqls.some((sql) => sql.startsWith("INSERT INTO trip_pauses")));
+    }
+  );
 });
 
 test("a pause is filed with its ticket, its exception and its evidence in one transaction", async () => {
@@ -167,8 +210,8 @@ test("a pause is filed with its ticket, its exception and its evidence in one tr
       // the ticket is urgent for a breakdown, filed under the trip's own branch, and the pause records where it was
       assert.equal(calls[ticket].params[1], 3);
       assert.equal(calls[ticket].params[6], "urgent");
-      assert.equal(calls[pause].params[8], 7.0731);
-      assert.equal(calls[pause].params[9], 125.6128);
+      assert.equal(calls[pause].params[9], 7.0731);
+      assert.equal(calls[pause].params[10], 125.6128);
       // the exception is the breakdown kind and points back at the pause
       assert.match(calls[exception].sql, /'pause'/);
       assert.equal(calls[exception].params[3], 7);
@@ -177,6 +220,43 @@ test("a pause is filed with its ticket, its exception and its evidence in one tr
       assert.match(calls[history].sql, /'in_transit', 'in_transit'/);
       assert.equal(calls[history].params[3], "PAUSE_REQUESTED");
       assert.ok(!sqls.some((s) => /^UPDATE trip_tickets/.test(s)), "the trip itself is untouched");
+    }
+  );
+});
+
+test("the office can clearly see when a driver cannot continue the trip", async () => {
+  await withDb(
+    (sql) => {
+      if (sql.includes("AND client_ref = ?")) return [[]];
+      if (sql.includes("FROM trip_assignments")) return [[{ id: 31, branchId: 3, status: "in_transit", tripNo: "TT-2026-000031" }]];
+      if (sql.includes("FROM trip_pauses WHERE trip_ticket_id")) return [[]];
+      if (sql.includes("FROM delivery_reports")) return [[]];
+      if (sql.startsWith("INSERT INTO support_tickets")) return [{ insertId: 41 }];
+      if (sql.startsWith("INSERT INTO support_messages")) return [{ insertId: 1 }];
+      if (sql.startsWith("INSERT INTO trip_pauses")) return [{ insertId: 7 }];
+      if (sql.includes("FROM trip_pause_photos")) return [[]];
+      if (sql.includes("FROM trip_pauses p JOIN")) return [[pauseRow({ requestKind: "cannot_continue" })]];
+      return [{}];
+    },
+    async (calls) => {
+      const result = await createForDriver({
+        driver,
+        tripId: 31,
+        input: { ...valid, requestKind: "cannot_continue", clientRef: "cannot123continue" },
+        files: [photo()],
+      });
+      assert.equal(result.pause.requestKind, "cannot_continue");
+
+      const ticket = calls.find((c) => c.sql.startsWith("INSERT INTO support_tickets"));
+      const pause = calls.find((c) => c.sql.startsWith("INSERT INTO trip_pauses"));
+      const exception = calls.find((c) => c.sql.startsWith("INSERT INTO operational_exceptions"));
+      const history = calls.find((c) => c.sql.startsWith("INSERT INTO trip_status_history"));
+      assert.match(ticket.params[7], /^Unable to continue:/);
+      assert.equal(ticket.params[6], "urgent");
+      assert.equal(pause.params[6], "cannot_continue");
+      assert.equal(exception.params[5], "critical");
+      assert.match(exception.params[6], /^Driver cannot continue the trip:/);
+      assert.equal(history.params[3], "CANNOT_CONTINUE_REPORTED");
     }
   );
 });
@@ -198,7 +278,7 @@ test("the time recorded is when the driver pressed Send, but a phone's clock is 
     let recorded;
     await withDb(handler, async (calls) => {
       await createForDriver({ driver, tripId: 31, input: { ...valid, clientRef: "abcd1234efgh", requestedAt }, files: [photo()] });
-      recorded = calls.find((c) => c.sql.startsWith("INSERT INTO trip_pauses")).params[11];
+      recorded = calls.find((c) => c.sql.startsWith("INSERT INTO trip_pauses")).params[12];
     });
     return recorded;
   };
@@ -343,6 +423,42 @@ test("a driver may resume only a pause the office has approved", async () => {
     assert.ok(calls.some((c) => c.sql.includes("resumed_by = 'driver'")));
     assert.ok(calls.some((c) => c.sql.includes("UPDATE operational_exceptions SET status = 'resolved'")));
   });
+});
+
+test("a driver who reported they cannot continue must wait for the office", async () => {
+  await withDb(
+    (sql) => {
+      if (sql.includes("FROM trip_pauses") && sql.includes("FOR UPDATE")) {
+        return [[{ id: 7, ticketId: 41, branchId: 3, status: "approved", requestKind: "cannot_continue" }]];
+      }
+      return [{}];
+    },
+    async (calls) => {
+      const result = await resumeAsDriver({ driver, tripId: 31 });
+      assert.equal(result.status, 409);
+      assert.match(result.error, /Wait for the office/);
+      assert.ok(calls.some((c) => c.sql === "ROLLBACK"));
+      assert.ok(!calls.some((c) => c.sql.startsWith("UPDATE trip_pauses")));
+    }
+  );
+});
+
+test("a driver cannot withdraw an unable-to-continue report before the office answers", async () => {
+  await withDb(
+    (sql) => {
+      if (sql.includes("FROM trip_pauses") && sql.includes("FOR UPDATE")) {
+        return [[{ id: 7, ticketId: 41, branchId: 3, status: "pending", requestKind: "cannot_continue" }]];
+      }
+      return [{}];
+    },
+    async (calls) => {
+      const result = await withdrawAsDriver({ driver, tripId: 31 });
+      assert.equal(result.status, 409);
+      assert.match(result.error, /office must answer/i);
+      assert.ok(calls.some((c) => c.sql === "ROLLBACK"));
+      assert.ok(!calls.some((c) => c.sql.startsWith("UPDATE trip_pauses")));
+    }
+  );
 });
 
 test("a delivery that finishes ends any pause on it, whichever state it was in", async () => {

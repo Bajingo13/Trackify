@@ -79,7 +79,7 @@ const coordinate = (value, limit) => {
 const PAUSE_SELECT = `
   SELECT p.pause_id AS id, p.ticket_id AS ticketId, p.trip_ticket_id AS tripId, tt.ticket_no AS tripNo,
          p.company_id AS companyId, p.branch_id AS branchId, p.driver_id AS driverId, p.driver_name AS driverName,
-         p.reason, p.description, p.latitude, p.longitude, p.status,
+         p.request_kind AS requestKind, p.reason, p.description, p.latitude, p.longitude, p.status,
          p.requested_at AS requestedAt, p.reviewed_at AS reviewedAt, p.reviewed_by_name AS reviewedByName,
          p.review_note AS reviewNote, p.customer_message AS customerMessage,
          p.resumed_at AS resumedAt, p.resumed_by AS resumedBy
@@ -102,6 +102,7 @@ function pauseView(row, photos = []) {
     tripId: row.tripId,
     tripNo: row.tripNo,
     driverName: row.driverName,
+    requestKind: row.requestKind || "pause",
     status: row.status,
     statusLabel: STATUS_LABEL[row.status] || row.status,
     reason: row.reason,
@@ -135,6 +136,7 @@ async function photosOf(pauseId) {
 const summary = (row) => ({
   id: row.id,
   status: row.status,
+  requestKind: row.requestKind || "pause",
   reason: row.reason,
   reasonLabel: REASON_LABEL[row.reason] || row.reason,
   requestedAt: row.requestedAt,
@@ -165,10 +167,13 @@ async function logHistory(conn, { companyId, branchId, tripId, action, remarks }
  * removes them if this answers with an error or a duplicate.
  */
 export async function createForDriver({ driver, tripId, input, files = [] }) {
+  const requestKind = input.requestKind === "cannot_continue" ? "cannot_continue" : "pause";
   const reason = REASONS.includes(input.reason) ? input.reason : null;
   if (!reason) return { status: 400, error: "Choose what happened." };
-  const description = clean(input.description);
-  if (description.length < MIN_DESCRIPTION) {
+  let description = clean(input.description);
+  if (requestKind === "cannot_continue" && description.length < MIN_DESCRIPTION) {
+    description = description || `I cannot continue this trip. Reason: ${REASON_LABEL[reason]}.`;
+  } else if (description.length < MIN_DESCRIPTION) {
     return { status: 400, error: "Describe what happened, in a sentence or two, so the office can judge it." };
   }
   if (description.length > MAX_DESCRIPTION) {
@@ -176,7 +181,7 @@ export async function createForDriver({ driver, tripId, input, files = [] }) {
   }
   // Evidence is what lets the office approve without a phone call. An emergency
   // is the one case where stopping to take photographs is the wrong ask.
-  if (reason !== "emergency" && files.length === 0) {
+  if (requestKind !== "cannot_continue" && reason !== "emergency" && files.length === 0) {
     return { status: 400, error: "Add at least one photo of the problem, so the office can see it." };
   }
 
@@ -232,30 +237,52 @@ export async function createForDriver({ driver, tripId, input, files = [] }) {
   let ticketId;
   try {
     await conn.beginTransaction();
+    // Serialize requests for one trip. The quick check above gives an ordinary
+    // caller a useful answer, but two phones/retries can pass it together.
+    // Locking the trip and checking again keeps exactly one active request.
+    await conn.execute(
+      "SELECT trip_ticket_id FROM trip_tickets WHERE trip_ticket_id = ? AND company_id = ? FOR UPDATE",
+      [trip.id, driver.companyId]
+    );
+    const [activeRows] = await conn.execute(
+      "SELECT pause_id AS id, status FROM trip_pauses WHERE trip_ticket_id = ? AND status IN ('pending','approved') LIMIT 1",
+      [trip.id]
+    );
+    const active = activeRows?.[0];
+    if (active) {
+      await conn.rollback();
+      return {
+        status: 409,
+        error: active.status === "approved"
+          ? "This delivery is already paused. Resume it before asking again."
+          : "You already have a pause request waiting on this delivery.",
+      };
+    }
     const label = REASON_LABEL[reason];
     ({ id: ticketId } = await createTicketTx(conn, {
       driver,
       branchId: trip.branchId,
       tripId: trip.id,
       category: TICKET_CATEGORY[reason],
-      priority: URGENT.has(reason) ? "urgent" : "normal",
-      subject: `Pause request: ${label} (${trip.tripNo})`.slice(0, 120),
+      priority: requestKind === "cannot_continue" || URGENT.has(reason) ? "urgent" : "normal",
+      subject: `${requestKind === "cannot_continue" ? "Unable to continue" : "Pause request"}: ${label} (${trip.tripNo})`.slice(0, 120),
       body: description,
     }));
     const [created] = await conn.execute(
       `INSERT INTO trip_pauses
-         (company_id, branch_id, trip_ticket_id, driver_id, driver_name, ticket_id, reason, description,
+         (company_id, branch_id, trip_ticket_id, driver_id, driver_name, ticket_id, request_kind, reason, description,
           latitude, longitude, client_ref, requested_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP(3)))`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP(3)))`,
       [
-        driver.companyId, trip.branchId, trip.id, driver.driverId, driver.name.slice(0, 150), ticketId, reason, description,
+        driver.companyId, trip.branchId, trip.id, driver.driverId, driver.name.slice(0, 150), ticketId, requestKind, reason, description,
         coordinate(input.lat, 90), coordinate(input.lng, 180), clientRef, requestedAt,
       ]
     );
     pauseId = created.insertId;
     await openForPause(conn, {
       companyId: driver.companyId, branchId: trip.branchId, tripId: trip.id, pauseId, reason, reasonLabel: label,
-      driverName: driver.name, description, latitude: coordinate(input.lat, 90), longitude: coordinate(input.lng, 180),
+      driverName: driver.name, description, requestKind,
+      latitude: coordinate(input.lat, 90), longitude: coordinate(input.lng, 180),
     });
     for (const file of files) {
       // eslint-disable-next-line no-await-in-loop
@@ -265,7 +292,8 @@ export async function createForDriver({ driver, tripId, input, files = [] }) {
       );
     }
     await logHistory(conn, {
-      companyId: driver.companyId, branchId: trip.branchId, tripId: trip.id, action: "PAUSE_REQUESTED",
+      companyId: driver.companyId, branchId: trip.branchId, tripId: trip.id,
+      action: requestKind === "cannot_continue" ? "CANNOT_CONTINUE_REPORTED" : "PAUSE_REQUESTED",
       remarks: `${label} — requested by driver ${driver.name}`,
     });
     await conn.commit();
@@ -287,8 +315,8 @@ export async function createForDriver({ driver, tripId, input, files = [] }) {
   publish(driver.companyId, trip.branchId, {
     type: "support:ticket",
     ticket: {
-      id: ticketId, ticketNo: ticketNo(ticketId), subject: `Pause request: ${REASON_LABEL[reason]} (${trip.tripNo})`,
-      category: TICKET_CATEGORY[reason], priority: URGENT.has(reason) ? "urgent" : "normal", status: "open",
+      id: ticketId, ticketNo: ticketNo(ticketId), subject: `${requestKind === "cannot_continue" ? "Unable to continue" : "Pause request"}: ${REASON_LABEL[reason]} (${trip.tripNo})`,
+      category: TICKET_CATEGORY[reason], priority: requestKind === "cannot_continue" || URGENT.has(reason) ? "urgent" : "normal", status: "open",
       driverName: driver.name, pause: true,
     },
   });
@@ -346,7 +374,7 @@ async function endAsDriver({ driver, tripId, expect, status, message, ticketStat
   try {
     await conn.beginTransaction();
     const [[row]] = await conn.execute(
-      `SELECT pause_id AS id, ticket_id AS ticketId, branch_id AS branchId, status
+      `SELECT pause_id AS id, ticket_id AS ticketId, branch_id AS branchId, status, request_kind AS requestKind
          FROM trip_pauses
         WHERE trip_ticket_id = ? AND driver_id = ? AND company_id = ? AND status IN ('pending','approved')
         ORDER BY pause_id DESC LIMIT 1 FOR UPDATE`,
@@ -360,6 +388,15 @@ async function endAsDriver({ driver, tripId, expect, status, message, ticketStat
         error: expect === "pending"
           ? "The office has already answered, so it can't be withdrawn. Resume the delivery instead."
           : "The office hasn't approved this pause yet. Withdraw it, or wait for their answer.",
+      };
+    }
+    if (row.requestKind === "cannot_continue") {
+      await conn.rollback();
+      return {
+        status: 409,
+        error: expect === "pending"
+          ? "The office must answer this report before the trip can continue."
+          : "Wait for the office before continuing this trip.",
       };
     }
     await conn.execute(
@@ -434,7 +471,8 @@ export async function photoForStaff({ companyId, branchId, ticketId, photoId }) 
 /** Lock a branch's pause by its ticket, inside the caller's transaction. */
 async function lockForStaff(conn, { companyId, branchId, ticketId }) {
   const [[row]] = await conn.execute(
-    `SELECT pause_id AS id, ticket_id AS ticketId, trip_ticket_id AS tripId, status, reason
+    `SELECT pause_id AS id, ticket_id AS ticketId, trip_ticket_id AS tripId, driver_id AS driverId,
+            request_kind AS requestKind, status, reason
        FROM trip_pauses WHERE ticket_id = ? AND company_id = ? AND branch_id = ? FOR UPDATE`,
     [ticketId, companyId, branchId]
   );
@@ -494,7 +532,9 @@ async function decide({ context, user, ticketId, input, decision }) {
       await settleForPause(conn, locked.id, { status: "approved", userId: user.userId });
       message = await reply(conn, {
         context, user, ticketId,
-        body: `Your pause request was approved.${note ? ` ${note}` : ""} Tap Resume when you are back on the road.`,
+        body: locked.requestKind === "cannot_continue"
+          ? `The office received your report.${note ? ` ${note}` : ""} Wait for their next message before continuing.`
+          : `Your pause request was approved.${note ? ` ${note}` : ""} Tap Resume when you are back on the road.`,
       });
       await setTicketStatus(conn, ticketId, "in_progress");
     } else if (decision === "decline") {
@@ -506,7 +546,10 @@ async function decide({ context, user, ticketId, input, decision }) {
       );
       await settleForPause(conn, locked.id, { status: "declined", userId: user.userId, note: `Pause request declined by ${name}: ${note}` });
       message = await reply(conn, {
-        context, user, ticketId, body: `Your pause request was declined. ${note}`,
+        context, user, ticketId,
+        body: locked.requestKind === "cannot_continue"
+          ? `The office says you can continue. ${note}`
+          : `Your pause request was declined. ${note}`,
       });
       await setTicketStatus(conn, ticketId, "resolved");
     } else {
@@ -544,8 +587,12 @@ async function decide({ context, user, ticketId, input, decision }) {
   publishToDriver(companyId, locked.driverId, { type: "trip:pause", tripId: pause?.tripId, status: pause?.status });
   void notifyDriver({
     companyId, driverId: locked.driverId, tag: `pause-${locked.id}`,
-    title: decision === "approve" ? "Pause request approved" : decision === "decline" ? "Pause request declined" : "Delivery pause ended",
-    body: decision === "approve" ? "Open Trackify, and tap Paused when you are back on the road."
+    title: locked.requestKind === "cannot_continue"
+      ? decision === "approve" ? "The office received your report" : "New instructions from the office"
+      : decision === "approve" ? "Pause request approved" : decision === "decline" ? "Pause request declined" : "Delivery pause ended",
+    body: decision === "approve" ? (locked.requestKind === "cannot_continue"
+      ? "Stay somewhere safe and open Trackify to read the office's reply."
+      : "Open Trackify, and tap Paused when you are back on the road.")
       : decision === "decline" ? "The office wrote you a reason. Open Trackify to read it."
         : "The office ended the pause. Please continue the delivery.",
   });
