@@ -353,7 +353,6 @@ export default function DriverReportPanel({ exception, onChanged }) {
   }
 
   const status = pause ? PAUSE_STATUS[pause.status] || { label: pause.statusLabel, tone: "muted" } : null;
-  const safetyStop = pause?.requestKind === "cannot_continue";
 
   return (
     <div className="drp">
@@ -361,7 +360,7 @@ export default function DriverReportPanel({ exception, onChanged }) {
         <div className="drp-head">
           <h4 className="drp-h">
             {pause ? <PauseCircle size={15} /> : <LifeBuoy size={15} />}
-            {pause ? (safetyStop ? "Driver cannot continue the trip" : "Driver's pause request") : "Driver's concern"}
+            {pause ? "Driver's pause request" : "Driver's concern"}
           </h4>
           {status && <span className="drp-chip" data-tone={status.tone}>{status.label}</span>}
         </div>
@@ -369,7 +368,6 @@ export default function DriverReportPanel({ exception, onChanged }) {
         {pause ? (
           <>
             <dl className="drp-facts">
-              {safetyStop && <div><dt>Driver status</dt><dd>Stopped and needs instructions</dd></div>}
               <div><dt>Reason</dt><dd>{pause.reasonLabel}</dd></div>
               <div><dt>Sent by driver at</dt><dd>{fmt(pause.requestedAt)}</dd></div>
               {pause.reviewedAt && <div><dt>{pause.status === "declined" ? "Declined" : "Approved"}</dt><dd>{fmt(pause.reviewedAt)}{pause.reviewedByName ? ` by ${pause.reviewedByName}` : ""}</dd></div>}
@@ -416,9 +414,7 @@ export default function DriverReportPanel({ exception, onChanged }) {
                   className="ops-form-input ops-form-textarea"
                   rows={2}
                   maxLength={500}
-                  placeholder={pause.status === "pending"
-                    ? safetyStop ? "Tell the driver what to do next." : "Required to decline. Optional to approve."
-                    : "Optional. The driver sees it."}
+                  placeholder={pause.status === "pending" ? "Required to decline. Optional to approve." : "Optional. The driver sees it."}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   disabled={!!busy}
@@ -443,7 +439,7 @@ export default function DriverReportPanel({ exception, onChanged }) {
                         disabled={!!busy}
                         onClick={() => act("approve", () => approvePause(id, { note, customerMessage }))}
                       >
-                        <PauseCircle size={14} /> {busy === "approve" ? "Saving…" : safetyStop ? "Confirm driver stopped" : "Approve pause"}
+                        <PauseCircle size={14} /> {busy === "approve" ? "Approving…" : "Approve pause"}
                       </button>
                       <button
                         type="button"
@@ -452,7 +448,7 @@ export default function DriverReportPanel({ exception, onChanged }) {
                         title={note.trim() ? undefined : "Write the driver a reason first"}
                         onClick={() => act("decline", () => declinePause(id, { note }))}
                       >
-                        <X size={14} /> {busy === "decline" ? "Sending…" : safetyStop ? "Tell driver to continue" : "Decline"}
+                        <X size={14} /> {busy === "decline" ? "Declining…" : "Decline"}
                       </button>
                     </>
                   ) : (

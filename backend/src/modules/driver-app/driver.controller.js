@@ -636,23 +636,6 @@ const UNSIGNED_REASONS = Object.freeze({
   unable: "receiver unable to sign",
 });
 
-/**
- * A safety-stop is a server-side hold, not just a disabled button in the app.
- * Keep this check inside the caller's trip transaction so a stale or modified
- * Driver App cannot advance the run while the office is deciding what to do.
- */
-async function activeSafetyStop(conn, { tripId, driverId }) {
-  const [rows] = await conn.execute(
-    `SELECT pause_id AS id
-       FROM trip_pauses
-      WHERE trip_ticket_id = ? AND driver_id = ? AND request_kind = 'cannot_continue'
-        AND status IN ('pending','approved')
-      ORDER BY pause_id DESC LIMIT 1 FOR UPDATE`,
-    [tripId, driverId]
-  );
-  return Boolean(rows?.[0]);
-}
-
 async function driverTransition(req, res, { from, to, action, requireReceivedBy }) {
   const { driverId, companyId, name } = req.driver;
   const tripId = Number(req.params.id);
@@ -749,10 +732,6 @@ async function driverTransition(req, res, { from, to, action, requireReceivedBy 
         await conn.rollback();
         return res.status(409).json({ success: false, message: gate.message, code: gate.code });
       }
-    }
-    if (to === "delivered" && await activeSafetyStop(conn, { tripId, driverId })) {
-      await conn.rollback();
-      return bail(409, "The office must clear your unable-to-continue report before you complete this trip.");
     }
     // a company that requires it: the odometer before Start, and again before delivery
     const reading = await odometerGate(conn, { companyId, tripId, to });
@@ -969,13 +948,6 @@ export async function arriveAtStop(req, res) {
       return res.status(409).json({
         success: false,
         message: "You can only log stops once the trip is under way.",
-      });
-    }
-    if (trip.status === "in_transit" && await activeSafetyStop(conn, { tripId, driverId })) {
-      await conn.rollback();
-      return res.status(409).json({
-        success: false,
-        message: "The office must clear your unable-to-continue report before you record another stop.",
       });
     }
     const tripBranchId = Number(trip.branch_id);

@@ -602,7 +602,6 @@ describe("the active route", () => {
     expect(screen.getByText("Something wrong on the road?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
     expect(onHelp).toHaveBeenCalledWith({ pause: true, tripId: 41 });
-    expect(screen.queryByRole("button", { name: "I cannot continue" })).toBeNull();
   });
 
   it("does not offer it before the truck is on the road", async () => {
@@ -666,21 +665,6 @@ describe("the active route", () => {
     await screen.findByText("Active route");
     expect(await screen.findByRole("button", { name: "I’ve Delivered" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Paused/ })).toBeNull();
-  });
-
-  it("stops delivery actions while the driver waits for the office", async () => {
-    state.trip.mockResolvedValue(withMap("in_transit"));
-    state.pause.mockReturnValue({
-      id: 7, status: "pending", requestKind: "cannot_continue", reason: "breakdown", ticketId: 9,
-    });
-    render(<DriverTripScreen tripId={41} onBack={() => {}} onHelp={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open route" }));
-    await screen.findByText("Active route");
-    expect(screen.getByText("Trip stopped · waiting for office", { selector: ".dr-sign-label" })).toBeInTheDocument();
-    expect(screen.getByText("Trip stopped", { selector: ".dr-badge" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Waiting for office.*Wait for the office before continuing/ })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "I’ve Delivered" })).toBeNull();
   });
 
   it("offers a call to the customer, next to chat, when the customer has a number", async () => {

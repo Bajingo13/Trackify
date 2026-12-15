@@ -34,11 +34,8 @@ export const TRIP_STATUS = {
 }
 
 /** The badge for a run, a pause on it taking precedence over its status. */
-export function tripBadge(status, pauseStatus, requestKind = "pause") {
+export function tripBadge(status, pauseStatus) {
   if (status === "in_transit" && pauseStatus === "approved") return { label: "Paused", tone: "wait" }
-  if (status === "in_transit" && pauseStatus === "pending" && requestKind === "cannot_continue") {
-    return { label: "Trip stopped", tone: "wait" }
-  }
   if (status === "in_transit" && pauseStatus === "pending") return { label: "Pause requested", tone: "wait" }
   return TRIP_STATUS[status] || { label: String(status || "").replace(/_/g, " "), tone: "neutral" }
 }

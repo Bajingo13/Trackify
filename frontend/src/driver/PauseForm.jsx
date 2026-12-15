@@ -27,9 +27,7 @@ import EmergencyLineCard from "./EmergencyLineCard"
 const MAX_PHOTOS = 5
 const MIN_WORDS = 10
 
-export default function PauseForm({ tripId: preset = null, reason: presetReason = "", requestKind = "pause", onBack, onDone, onOpen, onGeneral, returnLabel = "Help & Support" }) {
-  const [kind, setKind] = useState(requestKind)
-  const cannotContinue = kind === "cannot_continue"
+export default function PauseForm({ tripId: preset = null, reason: presetReason = "", onBack, onDone, onOpen, onGeneral, returnLabel = "Help & Support" }) {
   const [trips, setTrips] = useState(null)
   const [tripId, setTripId] = useState(preset ? String(preset) : "")
   const [reason, setReason] = useState(presetReason)
@@ -81,8 +79,8 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
     const e = {}
     if (!tripId) e.trip = "Choose the delivery you are on."
     if (!reason) e.reason = "Choose what happened."
-    if (!cannotContinue && description.trim().length < MIN_WORDS) e.description = "Describe what happened, in a sentence or two."
-    if (!cannotContinue && !emergency && photos.length === 0) e.photos = "Add at least one photo so the office can see the problem."
+    if (description.trim().length < MIN_WORDS) e.description = "Describe what happened, in a sentence or two."
+    if (!emergency && photos.length === 0) e.photos = "Add at least one photo so the office can see the problem."
     return e
   }
 
@@ -104,7 +102,6 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
         lat: position?.lat,
         lng: position?.lng,
         clientRef: clientRef.current,
-        requestKind: kind,
       })
       setSent({ pause: out?.data || null })
     } catch (e2) {
@@ -117,7 +114,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
   if (sent) {
     return (
       <div className="dr-scroll">
-        <DetailHead title={cannotContinue ? "Unable to continue" : "Pause request"} onBack={onDone} />
+        <DetailHead title="Pause request" onBack={onDone} />
         <div className="dr-done">
           <span className="dr-done-mark" aria-hidden="true">
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -125,9 +122,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
           </span>
           <h2 className="dr-done-title">Sent to the office</h2>
           <p className="dr-done-text">
-            {cannotContinue
-              ? "We told the office. Stay somewhere safe and wait for their instructions before continuing."
-              : "The office will review it. Your delivery is not paused until they approve it. You will see their answer here, and a dot shows on the help button."}
+            The office will review it. Your delivery is not paused until they approve it. You will see their answer here, and a dot shows on the help button.
           </p>
         </div>
         {sent.pause?.ticketId && (
@@ -144,46 +139,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
 
   return (
     <form className="dr-scroll dr-claimform" onSubmit={submit} noValidate>
-      <DetailHead
-        title="Report a road problem"
-        sub="Tell the office what happened"
-        onBack={onBack}
-      />
-
-      <fieldset className="dr-group" disabled={busy}>
-        <legend className="dr-group-title">Can you continue this trip? <em>*</em></legend>
-        <div className="dr-pause-reasons" role="radiogroup" aria-label="Can you continue this trip">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={kind === "pause"}
-            className="dr-pause-reason-opt"
-            data-on={kind === "pause" ? "yes" : "no"}
-            onClick={() => { tap("light"); setKind("pause") }}
-          >
-            <span className="dr-pause-reason-title">Yes, after a short pause</span>
-            <span className="dr-pause-reason-hint">I expect to continue once the problem is handled.</span>
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={kind === "cannot_continue"}
-            className="dr-pause-reason-opt"
-            data-on={kind === "cannot_continue" ? "yes" : "no"}
-            data-tone="danger"
-            onClick={() => { tap("light"); setKind("cannot_continue") }}
-          >
-            <span className="dr-pause-reason-title">No, I cannot continue</span>
-            <span className="dr-pause-reason-hint">I need to stop and wait for instructions from the office.</span>
-          </button>
-        </div>
-      </fieldset>
-
-      {cannotContinue && (
-        <div className="dr-formerr" role="status">
-          Stop somewhere safe, choose what happened, then send the report. Details and photos are optional.
-        </div>
-      )}
+      <DetailHead title="Pause delivery" sub="Tell the office what is stopping you" onBack={onBack} />
 
       {/* who to call comes before the form, and works without signal */}
       {emergency && <EmergencyLineCard />}
@@ -248,18 +204,14 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
           </fieldset>
 
           <fieldset className="dr-group" disabled={busy}>
-            <legend className="dr-group-title">{cannotContinue ? "More details (optional)" : "Details"}</legend>
-            <label className="dr-label" htmlFor="pause-description">
-              {cannotContinue ? "Anything else the office should know?" : <>Describe the problem <em>*</em></>}
-            </label>
+            <legend className="dr-group-title">Details</legend>
+            <label className="dr-label" htmlFor="pause-description">Describe the problem <em>*</em></label>
             <textarea
               id="pause-description"
               className="dr-field"
               rows={4}
               maxLength={2000}
-              placeholder={cannotContinue
-                ? "You can leave this blank if the reason already explains it."
-                : "Where you are, what happened, and how long you think it will take."}
+              placeholder="Where you are, what happened, and how long you think it will take."
               value={description}
               aria-invalid={Boolean(errors.description)}
               onChange={(e) => setDescription(e.target.value)}
@@ -269,14 +221,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
 
           <fieldset className="dr-group" disabled={busy}>
             <legend className="dr-group-title">
-              Photos{" "}
-              {cannotContinue ? (
-                <span className="dr-opt">(optional)</span>
-              ) : emergency ? (
-                <span className="dr-opt">(optional in an emergency)</span>
-              ) : (
-                <em>*</em>
-              )}
+              Photos {emergency ? <span className="dr-opt">(optional in an emergency)</span> : <em>*</em>}
             </legend>
             {photos.length > 0 && (
               <div className="dr-pause-photos" aria-label="Photos to send">
@@ -289,9 +234,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
               </div>
             )}
             <p className="dr-hint">
-              {cannotContinue
-                ? "Add a photo only if it is safe and helpful."
-                : emergency
+              {emergency
                 ? "Only if it is safe to. Your safety comes first."
                 : `Show the problem: the damage, the road, the place. Up to ${MAX_PHOTOS} photos.`}
             </p>
@@ -304,9 +247,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
           </fieldset>
 
           <p className="dr-pause-footnote">
-            {cannotContinue
-              ? "We will send your current location and the time of this report. The office will reply with what to do next."
-              : "This sends the time and where your truck is now. The office reviews it and replies here. Your delivery is not paused until they approve it."}
+            This sends the time and where your truck is now. The office reviews it and replies here. Your delivery is not paused until they approve it.
           </p>
 
           {(serverErr || Object.keys(errors).length > 0) && (
@@ -317,7 +258,7 @@ export default function PauseForm({ tripId: preset = null, reason: presetReason 
 
           <div className="dr-actionbar">
             <button type="submit" className="dr-btn" disabled={busy || offline || !trips}>
-              {busy ? "Sending…" : cannotContinue ? "Tell the office I cannot continue" : "Ask for a short pause"}
+              {busy ? "Sending…" : "Send pause request"}
             </button>
             {offline && <NeedsInternet also="If this is an emergency, call the office.">Sending a pause request</NeedsInternet>}
           </div>

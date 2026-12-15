@@ -477,9 +477,8 @@ export function driverOdometer(tripId, { kind, valueKm, photo = null, clientRef 
  * and the driver calls the office instead. clientRef makes a retry after a lost
  * reply file it once, not twice.
  */
-export function driverPauseCreate(tripId, { reason, description, photos = [], lat, lng, clientRef, requestKind = "pause" }) {
+export function driverPauseCreate(tripId, { reason, description, photos = [], lat, lng, clientRef }) {
   const form = new FormData();
-  form.append("requestKind", requestKind);
   form.append("reason", reason);
   form.append("description", description);
   if (Number.isFinite(lat) && Number.isFinite(lng)) {

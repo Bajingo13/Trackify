@@ -50,12 +50,10 @@ export async function driverCreate(req, res) {
   } else {
     await recordAudit(req, {
       module: "support",
-      action: result.pause.requestKind === "cannot_continue" ? "trip.cannot_continue" : "pause.request",
+      action: "pause.request",
       entityType: "trip_pause",
       entityId: result.pause.id,
-      summary: result.pause.requestKind === "cannot_continue"
-        ? `${req.driver.name} reported they cannot continue ${result.pause.tripNo}: ${result.pause.reasonLabel}`
-        : `${req.driver.name} asked to pause ${result.pause.tripNo}: ${result.pause.reasonLabel}`,
+      summary: `${req.driver.name} asked to pause ${result.pause.tripNo}: ${result.pause.reasonLabel}`,
     });
   }
   res.status(result.duplicate ? 200 : 201).json({ success: true, data: result.pause });

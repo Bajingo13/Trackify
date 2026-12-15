@@ -34,10 +34,8 @@ const PAUSE_SEVERITY = { emergency: "critical", incident: "critical", breakdown:
 
 /** A driver's pause request, raised as an exception. Idempotent per pause. */
 export async function openForPause(runner, {
-  companyId, branchId, tripId, pauseId, reason, reasonLabel, driverName, description,
-  requestKind = "pause", latitude = null, longitude = null,
+  companyId, branchId, tripId, pauseId, reason, reasonLabel, driverName, description, latitude = null, longitude = null,
 }) {
-  const cannotContinue = requestKind === "cannot_continue";
   await runner.execute(
     `INSERT INTO operational_exceptions
        (company_id, branch_id, trip_ticket_id, source_kind, source_id, exception_type, severity,
@@ -45,10 +43,9 @@ export async function openForPause(runner, {
      VALUES (?, ?, ?, 'pause', ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE exception_id = exception_id`,
     [
-      companyId, branchId, tripId, pauseId, PAUSE_TYPE[reason] || "driver_concern",
-      cannotContinue ? "critical" : PAUSE_SEVERITY[reason] || "warning",
-      `${cannotContinue ? "Driver cannot continue the trip" : "Pause request"}: ${reasonLabel}`.slice(0, 200),
-      `${driverName}: ${description}${cannotContinue ? "\nThe driver has stopped and needs instructions from the office." : ""}`.slice(0, 4000),
+      companyId, branchId, tripId, pauseId, PAUSE_TYPE[reason] || "driver_concern", PAUSE_SEVERITY[reason] || "warning",
+      `Pause request: ${reasonLabel}`.slice(0, 200),
+      `${driverName}: ${description}`.slice(0, 4000),
       latitude, longitude,
     ]
   );

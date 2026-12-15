@@ -110,29 +110,13 @@ describe("Help & Support", () => {
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
   })
 
-  it("keeps the cannot-continue option inside the road problem form", async () => {
+  it("offers four clear things to do, in words", async () => {
     render(<Harness />)
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
     expect(screen.queryByRole("note")).toBeNull()
-    for (const name of ["Report a road problem", "Other concern", "Emergency", "FAQs and guides"]) {
+    for (const name of ["Pause delivery", "Report a problem", "Emergency", "FAQs and guides"]) {
       expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument()
     }
-    expect(screen.queryByRole("button", { name: /Unable to continue/ })).toBeNull()
-    fireEvent.click(screen.getByRole("button", { name: /Report a road problem/ }))
-    expect(await screen.findByText("Report a road problem", { selector: ".dr-detail-no" })).toBeInTheDocument()
-    const cannotContinue = screen.getByRole("radio", { name: /No, I cannot continue/ })
-    expect(cannotContinue).toHaveAttribute("aria-checked", "false")
-    fireEvent.click(cannotContinue)
-    expect(cannotContinue).toHaveAttribute("aria-checked", "true")
-    expect(screen.getByText(/Details and photos are optional/)).toBeInTheDocument()
-    expect(screen.getByText("More details (optional)")).toBeInTheDocument()
-    expect(screen.getByRole("group", { name: /Photos.*optional/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("radio", { name: /Vehicle breakdown/ }))
-    fireEvent.click(screen.getByRole("button", { name: "Tell the office I cannot continue" }))
-    expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
-    expect(state.pauseCreate).toHaveBeenCalledWith("31", expect.objectContaining({
-      requestKind: "cannot_continue", reason: "breakdown", description: "", photos: [],
-    }))
   })
 
   it("lists only the requests still being worked, and marks the ones with an answer not yet read", async () => {
@@ -228,7 +212,7 @@ describe("Help & Support", () => {
     expect(await screen.findByRole("region", { name: /I have a flat tyre/ })).toHaveTextContent("Park on firm, level ground")
     fireEvent.click(screen.getByRole("button", { name: "Request a pause" }))
     // the guide for a breakdown goes straight to the pause form
-    expect(await screen.findByText("Report a road problem", { selector: ".dr-detail-no" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: /Pause delivery/ }).catch(() => null) || await screen.findByText("What happened?")).toBeTruthy()
   })
 
   it("says so when nothing in the FAQ matches, and offers the office", async () => {
@@ -242,7 +226,7 @@ describe("Help & Support", () => {
 
   it("will not send a request with the important parts missing, and says which", async () => {
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Other concern/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
     fireEvent.click(await screen.findByRole("button", { name: "Send to the office" }))
 
     expect(await screen.findByText("Choose what this is about.")).toBeInTheDocument()
@@ -254,7 +238,7 @@ describe("Help & Support", () => {
   it("files a request with its category, run and urgency, then points to the reply", async () => {
     state.create.mockResolvedValue({ success: true, data: ticket({ id: 77, ticketNo: "SUP-000077" }) })
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Other concern/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
 
     fireEvent.click(await screen.findByRole("button", { name: "Truck problem" }))
     fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "  Flat tyre on the highway " } })
@@ -273,7 +257,7 @@ describe("Help & Support", () => {
   it("offline, will not send a request, keeps what was typed, and sends it once back online", async () => {
     state.create.mockResolvedValue({ success: true, data: ticket({ id: 78, ticketNo: "SUP-000078" }) })
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Other concern/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
     fireEvent.click(await screen.findByRole("button", { name: "App or sign-in" }))
     fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Cannot sign in" } })
     fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "It says wrong PIN" } })
@@ -298,7 +282,7 @@ describe("Help & Support", () => {
     expect(await screen.findByRole("radio", { name: /^Emergency/ })).toHaveAttribute("aria-checked", "true")
     expect(screen.getByText(/optional in an emergency/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/Describe the problem/), { target: { value: "Someone was hurt at the gate." } })
-    fireEvent.click(screen.getByRole("button", { name: "Ask for a short pause" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send pause request" }))
 
     expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
     const sent = state.pauseCreate.mock.calls[0]
@@ -308,9 +292,9 @@ describe("Help & Support", () => {
 
   it("will not send a pause request for a breakdown without a photo, or a description", async () => {
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Report a road problem/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Pause delivery/ }))
     fireEvent.click(await screen.findByRole("radio", { name: /Vehicle breakdown/ }))
-    fireEvent.click(screen.getByRole("button", { name: "Ask for a short pause" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send pause request" }))
 
     expect(await screen.findByText("Describe what happened, in a sentence or two.")).toBeInTheDocument()
     expect(screen.getByText("Add at least one photo so the office can see the problem.")).toBeInTheDocument()
@@ -320,11 +304,11 @@ describe("Help & Support", () => {
   it("sends a pause request with its reason, description, photos and position, and says it is not paused until approved", async () => {
     state.pauseCreate.mockResolvedValue({ success: true, data: pause() })
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Report a road problem/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Pause delivery/ }))
     fireEvent.click(await screen.findByRole("radio", { name: /Vehicle breakdown/ }))
     fireEvent.change(screen.getByLabelText(/Describe the problem/), { target: { value: "The engine overheated and stopped." } })
     fireEvent.click(screen.getByRole("button", { name: "Take photo" }))
-    fireEvent.click(screen.getByRole("button", { name: "Ask for a short pause" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send pause request" }))
 
     expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
     expect(screen.getByText(/not paused until they approve/)).toBeInTheDocument()
@@ -337,12 +321,12 @@ describe("Help & Support", () => {
 
   it("offline, a pause request cannot be sent and the driver is told to call in an emergency", async () => {
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Report a road problem/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Pause delivery/ }))
     fireEvent.click(await screen.findByRole("radio", { name: /Delivery delay/ }))
     fireEvent.change(screen.getByLabelText(/Describe the problem/), { target: { value: "The highway is flooded ahead." } })
 
     setNet("offline")
-    expect(screen.getByRole("button", { name: "Ask for a short pause" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Send pause request" })).toBeDisabled()
     expect(screen.getByText(/If this is an emergency, call the office./)).toBeInTheDocument()
     expect(screen.getByLabelText(/Describe the problem/)).toHaveValue("The highway is flooded ahead.")
     expect(state.pauseCreate).not.toHaveBeenCalled()
@@ -351,7 +335,7 @@ describe("Help & Support", () => {
   describe("an unsent request kept as a draft", () => {
     async function typeRequest() {
       const view = render(<Harness />)
-      fireEvent.click(await screen.findByRole("button", { name: /Other concern/ }))
+      fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
       fireEvent.change(await screen.findByLabelText(/Title/), { target: { value: "Tyre pressure" } })
       fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Rear left is low." } })
       return view
@@ -364,7 +348,7 @@ describe("Help & Support", () => {
 
       setNet("online")
       render(<Harness />)
-      fireEvent.click(await screen.findByRole("button", { name: /Other concern/ }))
+      fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
       expect(await screen.findByText(/Your unsent request is back/)).toBeInTheDocument()
       expect(screen.getByLabelText(/Title/)).toHaveValue("Tyre pressure")
       expect(state.create).not.toHaveBeenCalled()
@@ -448,7 +432,7 @@ describe("Help & Support", () => {
     it("is not shown on an ordinary pause or request", async () => {
       keep({ number: "(082) 224-1234", isDemo: false })
       render(<Harness />)
-      fireEvent.click(await screen.findByRole("button", { name: /Report a road problem/ }))
+      fireEvent.click(await screen.findByRole("button", { name: /Pause delivery/ }))
       await screen.findByRole("radio", { name: /Delivery delay/ })
       expect(screen.queryByRole("region", { name: "Emergency line" })).toBeNull()
     })
@@ -457,7 +441,7 @@ describe("Help & Support", () => {
   it("explains that a pause is only for a delivery on the road, and offers a general request instead", async () => {
     state.trips.mockResolvedValue([{ id: 31, ticketNo: "TT-1", status: "released" }])
     render(<Harness />)
-    fireEvent.click(await screen.findByRole("button", { name: /Report a road problem/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /Pause delivery/ }))
     expect(await screen.findByText("No delivery on the road")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Send a request instead" }))
     expect(await screen.findByText("What is it about?")).toBeInTheDocument()

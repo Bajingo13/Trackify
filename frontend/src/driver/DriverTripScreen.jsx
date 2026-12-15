@@ -467,7 +467,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   const deliveryActionLabel = deliveryPending ? "Delivery saved · waiting to sync" : undefined;
   // "Paused" / "Pause requested" in place of "in transit" while a pause holds the run
   // the same badge as Today's list and History: one status vocabulary
-  const pill = tripBadge(trip.status, pause?.status, pause?.requestKind);
+  const pill = tripBadge(trip.status, pause?.status);
   const dest = splitPlace(trip.destination).title;
   const nextStop = (trip.stops || []).find((s) => !s.arrivedAt);
   const reached = (trip.stops || []).filter((s) => s.arrivedAt).length;
@@ -614,23 +614,21 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
 
   // Only while a request waits for the office: it carries the way to withdraw it. Once the
   // pause is approved the Paused button on the route says so, and no banner is needed.
-  const cannotContinue = pause?.requestKind === "cannot_continue";
-  const tripOnHold = pause?.status === "approved" || (cannotContinue && pause?.status === "pending");
   const pauseBanner = pause?.status === "pending" && (
     <NetSign
       tone="warn"
       icon="clock"
-      label={cannotContinue ? "Trip stopped · waiting for office" : "Pause requested"}
+      label="Pause requested"
       collapsibleDetail
       minimizable
-      action={cannotContinue ? undefined : {
+      action={{
         label: pauseBusy ? "…" : "Withdraw",
         disabled: pauseBusy,
         onClick: () => endPause(driverPauseWithdraw),
       }}
       detail={(
         <>
-          <div>{pauseReasonLabel(pause.reason)} · {cannotContinue ? "stay somewhere safe until the office replies" : "waiting for the office"}</div>
+          <div>{pauseReasonLabel(pause.reason)} · waiting for the office</div>
           {pauseErr && <div className="dr-sign-detail-error" role="alert">{pauseErr}</div>}
           {onHelp && pause.ticketId && (
             <div className="dr-sign-detail-actions">
@@ -645,15 +643,10 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
   // While a pause is in force the delivery button gives way to this: a delivery that
   // the office has put on hold is not one to be marked delivered, and the one thing a
   // driver does next is go back on the road.
-  const pausedButton = tripOnHold && (
-    <button
-      type="button"
-      className="dr-btn paused"
-      disabled={pauseBusy || pause?.status === "pending" || cannotContinue}
-      onClick={() => endPause(driverPauseResume)}
-    >
-      <span>{pauseBusy ? "Resuming…" : pause?.status === "pending" ? "Waiting for office" : "Paused"}</span>
-      {!pauseBusy && <small>{cannotContinue ? "Wait for the office before continuing" : "Tap to resume delivery"}</small>}
+  const pausedButton = pause?.status === "approved" && (
+    <button type="button" className="dr-btn paused" disabled={pauseBusy} onClick={() => endPause(driverPauseResume)}>
+      <span>{pauseBusy ? "Resuming…" : "Paused"}</span>
+      {!pauseBusy && <small>Tap to resume delivery</small>}
     </button>
   );
 
@@ -1017,7 +1010,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
           <div className="dr-sheet-actions">
             {startButton}
             {live && !podOpen && pausedButton}
-            {live && !podOpen && !tripOnHold && (nextStop ? (
+            {live && !podOpen && !pausedButton && (nextStop ? (
               <div className="dr-actions-2">
                 <button className={deliveryPending ? "dr-btn dr-delivery-pending" : "dr-btn ghost"}
                         aria-label={deliveryActionLabel} disabled={busy || deliveryPending !== false} onClick={openDelivery}>
@@ -1209,7 +1202,7 @@ export default function DriverTripScreen({ tripId, onBack, openChat = false, vie
           {eligible && plan && <div className="dr-actionbar-meta">Planned: {plan}</div>}
           {startButton}
           {trip.status === "in_transit" && !podOpen && !hasMap && pausedButton}
-          {trip.status === "in_transit" && !podOpen && !hasMap && !tripOnHold && (
+          {trip.status === "in_transit" && !podOpen && !hasMap && !pausedButton && (
             <button className={deliveryPending ? "dr-btn dr-delivery-pending" : "dr-btn ok"}
                     aria-label={deliveryActionLabel} disabled={busy || deliveryPending !== false} onClick={openDelivery}>
               {deliveryActionText}
