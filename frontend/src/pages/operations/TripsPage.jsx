@@ -22,9 +22,10 @@ import { useToast } from "../../components/shared/Toast";
 import {
   getAllTripPages, getTripById, createTrip, updateTrip,
   submitTrip, validateTrip, approveTrip, rejectTrip, releaseTrip, startTrip,
-  deliverTrip, closeTrip, cancelTrip, assignTrip, getAssignableResources, getVehicleFit,
+  deliverTrip, closeTrip, cancelTrip, assignTrip, getVehicleFit,
 } from "../../services/operations/tripService";
 import CargoFitFields from "../../components/operations/CargoFitFields";
+import AssignForm from "../../components/operations/AssignForm";
 import { cargoFit } from "../../components/operations/cargoFit";
 import { searchCustomers } from "../../services/operations/customerService";
 import MapView from "../../components/map/MapView";
@@ -701,7 +702,7 @@ function TripDetail({ initial, openChat = false, onBack, onChanged, onEdit }) {
       </Modal>
 
       <Modal open={modal?.t === "assign"} onClose={() => setModal(null)} title="Assign driver & vehicle" width={480} footer={null}>
-        <AssignForm busy={busy === "assign"} onCancel={() => setModal(null)} onSubmit={async (b, onCrossBranch) => {
+        <AssignForm trip={trip} busy={busy === "assign"} onCancel={() => setModal(null)} onSubmit={async (b, onCrossBranch) => {
           setBusy("assign");
           try {
             const res = await assignTrip(trip.id, b);
@@ -759,50 +760,6 @@ function PodForm({ busy, onCancel, onSubmit }) {
       <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--s-2)", marginTop: 4 }}>
         <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!receivedBy.trim() || !overrideReason.trim()} onClick={() => onSubmit({ receivedBy: receivedBy.trim(), remarks: remarks.trim(), overrideReason: overrideReason.trim() })}>Confirm delivery</Button>
-      </div>
-    </div>
-  );
-}
-
-function AssignForm({ busy, onCancel, onSubmit }) {
-  const [res, setRes] = useState(null);
-  const [driverId, setDriverId] = useState("");
-  const [vehicleId, setVehicleId] = useState("");
-  const [crossWarn, setCrossWarn] = useState("");
-  // a new pick is a new decision — drop any prior cross-branch warning
-  useEffect(() => { setCrossWarn(""); }, [driverId, vehicleId]);
-  useEffect(() => { getAssignableResources().then(setRes).catch(() => setRes({ drivers: [], vehicles: [] })); }, []);
-  if (!res) return <SkeletonText lines={3} />;
-
-  const submit = (allowCrossBranch) =>
-    onSubmit(
-      { driverId: Number(driverId), vehicleId: Number(vehicleId), ...(allowCrossBranch ? { allowCrossBranch: true } : {}) },
-      (msg) => setCrossWarn(msg),
-    );
-
-  return (
-    <div style={{ display: "grid", gap: "var(--s-3)" }}>
-      <Field label="Driver" required>
-        <Select value={driverId} onChange={setDriverId} placeholder="— available drivers —"
-          options={res.drivers.map((d) => ({ value: d.id, label: `${d.label} · ${d.sub}` }))} />
-      </Field>
-      <Field label="Vehicle" required>
-        <Select value={vehicleId} onChange={setVehicleId} placeholder="— available vehicles —"
-          options={res.vehicles.map((v) => ({ value: v.id, label: `${v.label} · ${v.sub}` }))} />
-      </Field>
-      {(!res.drivers.length || !res.vehicles.length) && (
-        <p style={{ fontSize: "var(--fs-12)", color: "var(--warn)" }}>No available {!res.drivers.length ? "drivers" : "vehicles"} right now.</p>
-      )}
-      {crossWarn && (
-        <div style={{ padding: "10px 12px", borderRadius: "var(--r-2)", background: "var(--warn-bg, #FFFBEB)", border: "1px solid var(--warn)", fontSize: "var(--fs-12)", color: "var(--warn)" }}>
-          <strong>Different branch.</strong> {crossWarn}
-        </div>
-      )}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--s-2)", marginTop: 4 }}>
-        <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button variant={crossWarn ? "danger-solid" : "primary"} size="sm" loading={busy} disabled={!driverId || !vehicleId} onClick={() => submit(Boolean(crossWarn))}>
-          {crossWarn ? "Assign anyway" : "Assign"}
-        </Button>
       </div>
     </div>
   );

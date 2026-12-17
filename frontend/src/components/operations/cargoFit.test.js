@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cargoFit, formatKg, parseWeight } from "./cargoFit";
+import { cargoFit, formatKg, parseWeight, vehicleChoices } from "./cargoFit";
 
 // shaped like the real fleet on the development database
 const FIT = {
@@ -100,5 +100,56 @@ describe("cargo weight and vehicle type", () => {
     const state = cargoFit({ weight: "3500", requiredType: "", fit: undefined });
     expect(state.blocking).toBe(false);
     expect(state.weightNote).toBeNull();
+  });
+});
+
+const AVAILABLE = [
+  { id: 1, plate: "ABC 1236", type: "Refrigerated Van", capacityKg: 3000 },
+  { id: 2, plate: "ABC 1234", type: "Closed Van", capacityKg: 5000 },
+  { id: 3, plate: "CEB 2002", type: "Flatbed Truck", capacityKg: 10000 },
+  { id: 4, plate: "ABC 1237", type: "Box Truck", capacityKg: 4000 },
+  { id: 5, plate: "GHI 3456", type: "Box Truck", capacityKg: null },
+];
+
+describe("vehicles offered when assigning a trip", () => {
+  const view = (state) => state.options.map((o) => `${o.label}${o.disabled ? " [x]" : ""}`);
+
+  it("3,500 kg: vehicles that fit first, smallest first; the rest say why, in kilograms", () => {
+    const state = vehicleChoices({ vehicles: AVAILABLE, weight: "3500.00", requiredType: "" });
+    expect(view(state)).toEqual([
+      "ABC 1237 · Box Truck · carries 4,000 kg",
+      "ABC 1234 · Closed Van · carries 5,000 kg",
+      "CEB 2002 · Flatbed Truck · carries 10,000 kg",
+      "ABC 1236 · Refrigerated Van · carries 3,000 kg · 500 kg short [x]",
+      "GHI 3456 · Box Truck · capacity not recorded · add its capacity in Fleet [x]",
+    ]);
+    expect(state.note).toEqual({ tone: "ok", text: "3 of 5 available vehicles fit this trip (3,500 kg). The best fit is first." });
+  });
+
+  it("a required type is enforced as Dispatch does, case-insensitively", () => {
+    const state = vehicleChoices({ vehicles: AVAILABLE, weight: "3500", requiredType: "closed van" });
+    expect(state.options.filter((o) => !o.disabled).map((o) => o.value)).toEqual([2]);
+    expect(view(state)).toContain("CEB 2002 · Flatbed Truck · carries 10,000 kg · not a closed van [x]");
+    expect(state.note.text).toBe("1 of 5 available vehicles fit this trip (3,500 kg, closed van). The best fit is first.");
+  });
+
+  it("when nothing fits, says so and what to do", () => {
+    const state = vehicleChoices({ vehicles: AVAILABLE, weight: "12000", requiredType: "" });
+    expect(state.usableCount).toBe(0);
+    expect(state.options.every((o) => o.disabled)).toBe(true);
+    expect(state.note).toEqual({
+      tone: "error",
+      text: "No available vehicle fits this trip (12,000 kg). Free up a vehicle that does, or split the cargo.",
+    });
+  });
+
+  it("a trip with no weight keeps every vehicle pickable and says capacity isn't checked", () => {
+    const state = vehicleChoices({ vehicles: AVAILABLE, weight: null, requiredType: "" });
+    expect(state.options.some((o) => o.disabled)).toBe(false);
+    expect(state.note.text).toBe("This trip has no cargo weight, so vehicle capacity isn't checked.");
+  });
+
+  it("no vehicles at all: no note (the form already says none are available)", () => {
+    expect(vehicleChoices({ vehicles: [], weight: "100", requiredType: "" }).note).toBeNull();
   });
 });

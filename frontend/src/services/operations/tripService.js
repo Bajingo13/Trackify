@@ -318,6 +318,10 @@ export async function getAssignableResources() {
       id: v.vehicle_id,
       label: v.plate_no,
       sub: [v.vehicle_type, v.brand, v.model].filter(Boolean).join(" · "),
+      // for matching the vehicle to the trip's cargo (cargoFit.vehicleChoices)
+      plate: v.plate_no,
+      type: v.vehicle_type || "",
+      capacityKg: Number(v.capacity) > 0 ? Number(v.capacity) : null,
     })),
   };
 }

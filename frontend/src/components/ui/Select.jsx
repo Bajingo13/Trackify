@@ -25,6 +25,9 @@ export default function Select({
   style,
   "aria-label": ariaLabel,
   id,
+  // Let long option lines wrap instead of ending in "…", for lists whose
+  // last words matter (e.g. "500 kg short" on a phone).
+  wrapOptions = false,
 }) {
   const isControlled = value !== undefined;
   const [internalValue, setInternalValue] = useState(defaultValue ?? "");
@@ -275,7 +278,13 @@ export default function Select({
                     background: isHighlighted ? "var(--surface-sunk)" : isSelected ? "var(--accent-soft)" : "transparent",
                   }}
                 >
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{opt.label}</span>
+                  <span
+                    style={wrapOptions
+                      ? { whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.35 }
+                      : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
+                    {opt.label}
+                  </span>
                   {isSelected && <Check size={14} style={{ flexShrink: 0 }} />}
                 </div>
               );

@@ -21,6 +21,62 @@ export function parseWeight(value) {
   return Number.isFinite(n) && n > 0 ? n : Number.NaN;
 }
 
+/**
+ * Which of these vehicles can take a trip, mirroring the checks Dispatch makes
+ * on assign (dispatch.controller.js): the required type, a recorded capacity
+ * when the cargo has a weight, and enough capacity. Vehicles that can go come
+ * first, smallest that fits first; the rest follow, each saying why on its line.
+ *
+ * vehicles: [{ id, plate, type, capacityKg }]
+ */
+export function vehicleChoices({ vehicles, weight, requiredType }) {
+  const parsed = parseWeight(weight);
+  const weightKg = parsed != null && !Number.isNaN(parsed) ? parsed : null;
+  const wantedLabel = String(requiredType ?? "").trim();
+  const wanted = normal(wantedLabel);
+
+  const rows = (vehicles || []).map((v) => {
+    const cap = Number(v.capacityKg) > 0 ? Number(v.capacityKg) : null;
+    let reason = null;
+    if (wanted && normal(v.type) !== wanted) reason = `not a ${wantedLabel}`;
+    else if (weightKg != null && cap == null) reason = "add its capacity in Fleet";
+    else if (weightKg != null && cap < weightKg) reason = `${formatKg(Math.ceil(weightKg - cap))} short`;
+    const parts = [v.plate, v.type, cap != null ? `carries ${formatKg(cap)}` : "capacity not recorded"].filter(Boolean);
+    if (reason) parts.push(reason);
+    return { id: v.id, cap, reason, label: parts.join(" · ") };
+  });
+
+  const usable = rows.filter((r) => !r.reason)
+    .sort((a, b) => (a.cap ?? Infinity) - (b.cap ?? Infinity) || a.label.localeCompare(b.label));
+  const blocked = rows.filter((r) => r.reason)
+    .sort((a, b) => (b.cap ?? -1) - (a.cap ?? -1) || a.label.localeCompare(b.label));
+
+  const options = [
+    ...usable.map((r) => ({ value: r.id, label: r.label })),
+    ...blocked.map((r) => ({ value: r.id, label: r.label, disabled: true })),
+  ];
+
+  const needs = [weightKg != null ? formatKg(weightKg) : null, wantedLabel || null].filter(Boolean).join(", ");
+  let note = null;
+  if (rows.length === 0) {
+    note = null; // the form already says there are no available vehicles
+  } else if (!needs) {
+    note = { tone: "muted", text: "This trip has no cargo weight, so vehicle capacity isn't checked." };
+  } else if (usable.length === 0) {
+    note = {
+      tone: "error",
+      text: `No available vehicle fits this trip (${needs}). Free up a vehicle that does, or split the cargo.`,
+    };
+  } else {
+    note = {
+      tone: "ok",
+      text: `${usable.length} of ${rows.length} available ${rows.length === 1 ? "vehicle fits" : "vehicles fit"} this trip (${needs}). The best fit is first.`,
+    };
+  }
+
+  return { options, usableCount: usable.length, note };
+}
+
 export function cargoFit({ weight, requiredType, fit }) {
   const weightKg = parseWeight(weight);
   const badWeight = Number.isNaN(weightKg);

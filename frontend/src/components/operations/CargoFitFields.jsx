@@ -71,6 +71,7 @@ export default function CargoFitFields({ weight, onWeightChange, requiredType, o
             options={state.options}
             error={Boolean(state.typeNote)}
             aria-label="Required vehicle type"
+            wrapOptions
           />
         </Field>
         <Note id="cargo-type-note" note={state.typeNote} />
