@@ -26,7 +26,7 @@ export const UNSIGNED_REASONS = [
 ];
 
 export default function DeliverySheet({
-  tripNo, place, arrived = false, busy, signatureRequired = false, onCancel, onConfirm, onNotDelivered = null,
+  tripNo, place, arrived = false, busy, error = "", signatureRequired = false, onCancel, onConfirm, onNotDelivered = null,
   draft = {}, onDraftChange = null,
 }) {
   // Delivered, but short, damaged or the wrong item: the problem form opens
@@ -251,6 +251,7 @@ export default function DeliverySheet({
         )}
 
         {!ready && <div className="dr-pod-need" role="status">{missing}</div>}
+        {error && <div className="dr-formerr" role="alert">{error}</div>}
 
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" className="dr-btn ghost" onClick={onCancel} disabled={busy}>

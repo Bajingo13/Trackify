@@ -47,6 +47,17 @@ router.post("/:id/driver-report/reply", requirePermission("support.manage"), asy
 router.post("/:id/pause/approve", requirePermission("exception.resolve"), asyncHandler(driver.approve));
 router.post("/:id/pause/decline", requirePermission("exception.resolve"), asyncHandler(driver.decline));
 router.post("/:id/pause/resume", requirePermission("exception.resolve"), asyncHandler(driver.resume));
+router.post(
+  "/:id/assistance/resume",
+  requirePermission("exception.resolve"),
+  asyncHandler(driver.assistanceDecision("resume"))
+);
+router.post(
+  "/:id/assistance/cancel",
+  requirePermission("exception.resolve"),
+  requirePermission("trip.cancel"),
+  asyncHandler(driver.assistanceDecision("cancel"))
+);
 /* A delivery report: ask for another attempt, or take the load back. Resolve is the usual /resolve. */
 router.post("/:id/delivery-report/reattempt", requirePermission("exception.resolve"), asyncHandler(deliveryReports.officeReattempt));
 router.post("/:id/delivery-report/return", requirePermission("exception.resolve"), asyncHandler(deliveryReports.officeReturn));

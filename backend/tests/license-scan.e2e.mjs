@@ -98,6 +98,15 @@ try {
     walk(licenceDir);
     return out.length;
   };
+  const filesReach = async (expected, timeoutMs = 1000) => {
+    const until = Date.now() + timeoutMs;
+    while (filesOnDisk() !== expected && Date.now() < until) {
+      // File cleanup is deliberately best-effort and asynchronous in the API.
+      // Give its unlink promise time to settle before declaring an orphan.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return filesOnDisk();
+  };
   // No Employee Number is sent: the system assigns it, and hands it back.
   let employeeNo = null;
   // The email the PIN goes to is required (466b328). example.test is reserved:
@@ -133,7 +142,8 @@ try {
   check("a PDF is refused by the server (the form turns it into an image first)", pdfTry.status === 422 && /PDF/.test((await pdfTry.json()).message));
 
   check("none of those refusals wrote a driver", (await driversNow()) === before.drivers, `drivers ${before.drivers} -> ${await driversNow()}`);
-  check("or left a file behind", filesOnDisk() === before.files, `files ${before.files} -> ${filesOnDisk()}`);
+  const filesAfterRefusals = await filesReach(before.files);
+  check("or left a file behind", filesAfterRefusals === before.files, `files ${before.files} -> ${filesAfterRefusals}`);
 
   // a number sent anyway is ignored
   const created = await register({ ...MATCHING, employeeNo: "HANDTYPED-1" }, asCard);
@@ -146,14 +156,16 @@ try {
   const [[numbered]] = await db.execute("SELECT COUNT(*) n FROM drivers WHERE company_id = (SELECT company_id FROM drivers WHERE driver_id = ?) AND employee_no = ?", [driverId, employeeNo]);
   check("and it belongs to this driver alone", Number(numbered.n) === 1);
   check("a hand-typed number in the request was ignored", employeeNo !== "HANDTYPED-1");
-  check("with the photo stored in the same step", filesOnDisk() === before.files + 1);
+  const filesAfterCreate = await filesReach(before.files + 1);
+  check("with the photo stored in the same step", filesAfterCreate === before.files + 1);
   const registered = await (await fetch(`${API}/api/v1/fleet/drivers/${driverId}`, { headers: S })).json();
   check("and on the driver's record", Number(registered.data?.has_license_photo) === 1 && String(registered.data?.license_no).toUpperCase() === "T99-26-000417", JSON.stringify(registered.data).slice(0, 200));
 
   // a different email, so the refusal can only be the licence number
   const again = await register({ ...MATCHING, email: `e2e-licence-again-${Date.now()}@example.test` }, asCard);
   check("a second driver cannot reuse the same licence number", again.status === 409, `status=${again.status}`);
-  check("(and that refusal left no file either)", filesOnDisk() === before.files + 1);
+  const filesAfterDuplicate = await filesReach(before.files + 1);
+  check("(and that refusal left no file either)", filesAfterDuplicate === before.files + 1);
 
   /* ---- the driver, from the app ---- */
   const [[emp]] = await db.execute("SELECT employee_no, app_enabled, pin_hash FROM drivers WHERE driver_id = ?", [driverId]);

@@ -16,7 +16,7 @@ export default function CapabilityNotice({ floating = false }) {
   if (floating) {
     return (
       <NoticePortal>
-        <NetSign tone="warn" icon="alert" label={notice.title} detail={notice.detail} minimizable />
+        <NetSign tone="warn" icon="alert" label={notice.title} detail={notice.detail} collapsibleDetail minimizable />
       </NoticePortal>
     );
   }

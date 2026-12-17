@@ -67,15 +67,16 @@ describe("driver outbox status", () => {
 
     // A backend outage can queue GPS while navigator.onLine stays true. Hiding
     // ping-only work would tell the driver dispatch is current when it is not.
-    expect(screen.getByText(/1 location update saved on this phone/)).toBeInTheDocument();
+    expect(screen.getByText("1 location update waiting")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send now" })).toBeInTheDocument();
+    expect(document.querySelector(".dr-queue-sign .dr-sign-detail")).toBeNull();
   });
 
   it("counts a recovered trail as route points, without counting its live copies again", async () => {
     state.queue = { total: 32, pings: 20, trail: 12, records: 0 };
     render(<OfflineBar />);
     await settle();
-    expect(screen.getByText(/12 route points saved on this phone/)).toBeInTheDocument();
+    expect(screen.getByText("12 route points waiting")).toBeInTheDocument();
     expect(screen.queryByText(/location update/)).toBeNull();
   });
 

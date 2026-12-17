@@ -42,6 +42,7 @@ vi.mock("./PhotoPick", () => ({
 }))
 
 const { default: DriverSupport } = await import("./DriverSupport")
+const { default: TripHelpOverlay } = await import("./TripHelpOverlay")
 
 // An unsent request is kept on the phone as a draft (formDraft.js); every test starts from none.
 beforeEach(() => localStorage.clear())
@@ -50,6 +51,16 @@ beforeEach(() => localStorage.clear())
 function Harness({ onBack = () => {}, start = null }) {
   const [detail, setDetail] = useState(start)
   return <DriverSupport detail={detail} onDetail={setDetail} onBack={onBack} />
+}
+
+function TripOverlayHarness() {
+  const [detail, setDetail] = useState({ compose: true })
+  return (
+    <>
+      <div>Original trip and map</div>
+      <TripHelpOverlay detail={detail} onChange={setDetail} />
+    </>
+  )
 }
 
 const ticket = (extra = {}) => ({
@@ -81,6 +92,16 @@ describe("Help & Support", () => {
     state.trips.mockReset().mockResolvedValue([{ id: 31, ticketNo: "TT-2026-000031", status: "in_transit" }])
   })
 
+  it("returns a report opened from a trip to that same trip", async () => {
+    render(<TripOverlayHarness />)
+    expect(await screen.findByText("New request")).toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "Trip help and support" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    expect(screen.queryByRole("dialog", { name: "Trip help and support" })).toBeNull()
+    expect(screen.getByText("Original trip and map")).toBeInTheDocument()
+  })
+
   it("can retry when the request list fails to load", async () => {
     state.list.mockRejectedValueOnce(new Error("Connection lost")).mockResolvedValueOnce([])
     render(<Harness />)
@@ -89,13 +110,39 @@ describe("Help & Support", () => {
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
   })
 
-  it("offers four clear things to do, in words", async () => {
+  it("keeps the hub to four clear actions and the report form simple", async () => {
     render(<Harness />)
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
     expect(screen.queryByRole("note")).toBeNull()
     for (const name of ["Pause delivery", "Report a problem", "Emergency", "FAQs and guides"]) {
       expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument()
     }
+    expect(screen.queryByRole("button", { name: /Request assistance/ })).toBeNull()
+  })
+
+  it("sends a trip concern to the office without an extra decision checklist", async () => {
+    state.create.mockResolvedValue({
+      success: true,
+      data: ticket({
+        id: 88, ticketNo: "SUP-000088", tripId: 31, tripNo: "TT-2026-000031",
+      }),
+    })
+    render(<Harness />)
+    fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
+    expect(screen.queryByText(/office decision/i)).toBeNull()
+    expect(await screen.findByRole("button", { name: "None" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Truck problem" }))
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Truck cannot safely move" } })
+    fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Brake pressure dropped near the checkpoint." } })
+    fireEvent.click(await screen.findByRole("button", { name: "TT-2026-000031" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send to the office" }))
+
+    expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
+    expect(state.create).toHaveBeenCalledWith(expect.objectContaining({
+      category: "vehicle",
+      tripId: "31",
+    }))
+    expect(state.create.mock.calls[0][0]).not.toHaveProperty("requestType")
   })
 
   it("lists only the requests still being worked, and marks the ones with an answer not yet read", async () => {
@@ -223,7 +270,7 @@ describe("Help & Support", () => {
     fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "  Flat tyre on the highway " } })
     fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Km 42, stopped on the shoulder" } })
     fireEvent.click(await screen.findByRole("button", { name: "TT-2026-000031" }))
-    fireEvent.click(screen.getByRole("checkbox"))
+    fireEvent.click(screen.getByRole("checkbox", { name: /This is urgent/ }))
     fireEvent.click(screen.getByRole("button", { name: "Send to the office" }))
 
     expect(await screen.findByText("Sent to the office")).toBeInTheDocument()

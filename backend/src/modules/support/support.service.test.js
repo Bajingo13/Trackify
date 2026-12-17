@@ -104,6 +104,49 @@ test("a request cannot be linked to a trip the driver was never on", async () =>
   );
 });
 
+test("Operations assistance is created with its ticket and exception in one transaction", async () => {
+  await withDb(
+    (sql) => {
+      if (sql.includes("FROM trip_assignments ta") && !sql.includes("FOR UPDATE")) {
+        return [[{ id: 31, branchId: 3, status: "in_transit", isCurrent: 1 }]];
+      }
+      if (sql.includes("COUNT(*) AS n FROM support_tickets")) return [[{ n: 0 }]];
+      if (sql.includes("FROM trip_tickets tt") && sql.includes("FOR UPDATE")) {
+        return [[{ status: "in_transit", driverId: 9 }]];
+      }
+      if (sql.includes("FROM trip_assistance_requests")) return [[]];
+      if (sql.startsWith("INSERT INTO support_tickets")) return [{ insertId: 51 }];
+      if (sql.startsWith("INSERT INTO support_messages")) return [{ insertId: 61 }];
+      if (sql.startsWith("INSERT INTO trip_assistance_requests")) return [{ insertId: 71 }];
+      if (sql.startsWith("UPDATE support_tickets")) return [{}];
+      if (sql.includes("FROM support_tickets t")) {
+        return [[ticketRow({
+          id: 51, tripId: 31, tripNo: "TT-0031", priority: "urgent",
+          assistanceId: 71, assistanceStatus: "pending",
+        })]];
+      }
+      if (sql.includes("FROM support_messages") && sql.includes("ORDER BY message_id ASC")) return [[]];
+      throw new Error(`unexpected: ${sql}`);
+    },
+    async (calls) => {
+      const result = await createForDriver({
+        driver,
+        input: {
+          requestType: "assistance", category: "vehicle", subject: "Brake failure",
+          message: "Brake pressure dropped.", tripId: 31,
+        },
+      });
+      assert.equal(result.ticket.assistance.status, "pending");
+      assert.equal(result.ticket.priority, "urgent");
+      const ticketAt = calls.findIndex((c) => c.sql.startsWith("INSERT INTO support_tickets"));
+      const assistanceAt = calls.findIndex((c) => c.sql.startsWith("INSERT INTO trip_assistance_requests"));
+      const exceptionAt = calls.findIndex((c) => c.sql.startsWith("INSERT INTO operational_exceptions"));
+      const commitAt = calls.findIndex((c) => c.sql === "COMMIT");
+      assert.ok(ticketAt >= 0 && ticketAt < assistanceAt && assistanceAt < exceptionAt && exceptionAt < commitAt);
+    }
+  );
+});
+
 test("a driver with no branch cannot file, and is told why in words they can use", async () => {
   await withDb(() => [[]], async () => {
     const result = await createForDriver({

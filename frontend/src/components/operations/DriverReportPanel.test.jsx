@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
   reattempt: vi.fn(),
   returned: vi.fn(),
+  assistance: vi.fn(),
 }));
 
 vi.mock("../../auth/permissions", () => ({ usePermissions: () => ({ can: (p) => state.perms.has(p) }) }));
@@ -29,6 +30,7 @@ vi.mock("../../services/operations/exceptionService", () => ({
   replyToDriver: (...a) => state.reply(...a),
   reattemptDelivery: (...a) => state.reattempt(...a),
   returnDelivery: (...a) => state.returned(...a),
+  decideAssistance: (...a) => state.assistance(...a),
 }));
 vi.mock("../../services/operations/trackingService", () => ({
   getTrackingLink: (...a) => state.link(...a),
@@ -49,13 +51,14 @@ const reportOf = (p = pause()) => ({ kind: "pause", ticketId: 41, pause: p });
 
 describe("the driver's report inside an exception", () => {
   beforeEach(() => {
-    state.perms = new Set(["exception.resolve", "support.read", "support.manage", "tracking.share"]);
-    for (const k of ["report", "photo", "approve", "decline", "resume", "thread", "reply", "link", "toast"]) state[k].mockReset();
+    state.perms = new Set(["exception.resolve", "trip.assign", "trip.cancel", "support.read", "support.manage", "tracking.share"]);
+    for (const k of ["report", "photo", "approve", "decline", "resume", "thread", "reply", "link", "toast", "assistance"]) state[k].mockReset();
     state.report.mockResolvedValue(reportOf());
     state.photo.mockResolvedValue("data:image/png;base64,AAAA");
     state.approve.mockResolvedValue({ success: true, message: "Pause approved." });
     state.decline.mockResolvedValue({ success: true });
     state.resume.mockResolvedValue({ success: true });
+    state.assistance.mockResolvedValue({ success: true, message: "Driver instructed to continue." });
     state.thread.mockResolvedValue({ ticketId: 41, status: "open", driverName: "Juan Dela Cruz", messages: [] });
   });
 
@@ -181,6 +184,147 @@ describe("the driver's report inside an exception", () => {
     expect(screen.getByText("Brakes feel soft")).toBeInTheDocument();
     expect(screen.getByText("Nobody yet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve pause" })).toBeNull();
+    const conversation = await screen.findByRole("region", { name: "Conversation with the driver" });
+    const concern = screen.getByRole("region", { name: "Driver report" });
+    expect(conversation.compareDocumentPosition(concern) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps Request Assistance in Exceptions and requires a note for the Operations decision", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "vehicle", priority: "urgent", subject: "Brake failure", assignedName: "Ana" },
+      assistance: { id: 9, status: "under_review", requestedAt: "2026-10-14T08:00:00", decisionNote: null },
+      tripDecisionNeeded: true,
+    });
+    render(<DriverReportPanel exception={exception({ sourceKind: "support", status: "acknowledged" })} />);
+
+    expect(await screen.findByText("Driver requested Operations assistance")).toBeInTheDocument();
+    expect(screen.getByText("Office is reviewing")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume trip" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop trip" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Reassign/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Dispatch to reassign/ })).toBeNull();
+
+    expect(screen.getByText(/still on the road/)).toBeInTheDocument();
+    expect(screen.getByText(/Write a message first/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Message to the driver/), { target: { value: "Mechanic cleared the brakes; proceed slowly." } });
+    fireEvent.click(screen.getByRole("button", { name: "Resume trip" }));
+    await waitFor(() => expect(state.assistance).toHaveBeenCalledWith(
+      12, "resume", "Mechanic cleared the brakes; proceed slowly.",
+    ));
+  });
+
+  it("offers controlled trip outcomes for a general driver concern on an active trip", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "trip", priority: "urgent", subject: "Cannot continue", assignedName: null, tripStatus: "in_transit" },
+      assistance: null,
+      tripDecisionNeeded: true,
+    });
+    const availability = vi.fn();
+    render(<DriverReportPanel exception={exception({ sourceKind: "support" })} onTripDecisionAvailable={availability} />);
+
+    expect(await screen.findByText("Waiting for the office")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume trip" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop trip" })).toBeDisabled();
+    await waitFor(() => expect(availability).toHaveBeenCalledWith(true));
+  });
+
+  it("lets staff tap a ready-made message, add to it, and clear it", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "trip", priority: "urgent", subject: "Road closed", assignedName: null, tripStatus: "in_transit" },
+      assistance: null,
+      tripDecisionNeeded: true,
+    });
+    render(<DriverReportPanel exception={exception({ sourceKind: "support" })} />);
+
+    const box = await screen.findByLabelText(/Message to the driver/);
+    expect(screen.getByText("0/500")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "The problem is fixed. Continue the trip as planned." }));
+    expect(box).toHaveValue("The problem is fixed. Continue the trip as planned.");
+    fireEvent.click(screen.getByRole("button", { name: "Drive slowly and call the office when you arrive." }));
+    expect(box).toHaveValue("The problem is fixed. Continue the trip as planned.\nDrive slowly and call the office when you arrive.");
+    expect(screen.getByText(/Ready. Now choose Resume trip or Stop trip/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume trip" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(box).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Resume trip" })).toBeDisabled();
+  });
+
+  it("hands the exception back to the usual Resolve once the trip is no longer on the road", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "vehicle", priority: "urgent", subject: "Brake failure", assignedName: "Ana", tripStatus: "delivered" },
+      assistance: { id: 9, status: "under_review", requestedAt: "2026-10-14T08:00:00", decisionNote: null },
+      tripDecisionNeeded: false,
+    });
+    const availability = vi.fn();
+    render(<DriverReportPanel exception={exception({ sourceKind: "support" })} onTripDecisionAvailable={availability} />);
+
+    expect(await screen.findByText("Driver requested Operations assistance")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume trip" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop trip" })).toBeNull();
+    await waitFor(() => expect(availability).toHaveBeenCalledWith(false));
+  });
+
+  it("explains why Stop trip is missing to staff without trip.cancel", async () => {
+    state.perms.delete("trip.cancel");
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "trip", priority: "urgent", subject: "Road closed", assignedName: null, tripStatus: "in_transit" },
+      assistance: null,
+      tripDecisionNeeded: true,
+    });
+    render(<DriverReportPanel exception={exception({ sourceKind: "support" })} />);
+
+    expect(await screen.findByRole("button", { name: "Resume trip" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop trip" })).toBeNull();
+    expect(screen.getByText(/Ask a supervisor if the driver must not deliver/)).toBeInTheDocument();
+  });
+
+  it("Stop trip asks first, explains the load comes back, and only then sends the decision", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "vehicle", priority: "urgent", subject: "Brake failure", assignedName: "Ana", tripStatus: "in_transit" },
+      assistance: null,
+      tripDecisionNeeded: true,
+    });
+    const confirm = vi.spyOn(window, "confirm");
+    render(<DriverReportPanel exception={exception({ sourceKind: "support" })} />);
+
+    fireEvent.change(await screen.findByLabelText(/Message to the driver/), { target: { value: "Wait for the tow truck." } });
+
+    confirm.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Stop trip" }));
+    expect(confirm.mock.calls[0][0]).toMatch(/bring the load back/);
+    expect(confirm.mock.calls[0][0]).toMatch(/marked Returned/);
+    expect(state.assistance).not.toHaveBeenCalled();
+
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stop trip" }));
+    await waitFor(() => expect(state.assistance).toHaveBeenCalledWith(12, "cancel", "Wait for the tow truck."));
+    confirm.mockRestore();
+  });
+
+  it("shows the instructions that were sent once the office has decided", async () => {
+    state.report.mockResolvedValue({
+      kind: "support", ticketId: 41,
+      ticket: { id: 41, ticketNo: "SUP-000041", category: "vehicle", priority: "urgent", subject: "Brake failure", assignedName: "Ana", tripStatus: "in_transit" },
+      assistance: {
+        id: 9, status: "resumed", requestedAt: "2026-10-14T08:00:00",
+        decidedAt: "2026-10-14T08:20:00", decidedByName: "Ana Reyes", decisionNote: "Continue slowly.",
+      },
+      tripDecisionNeeded: false,
+    });
+    render(<DriverReportPanel exception={exception({ sourceKind: "support", status: "resolved" })} />);
+
+    expect(await screen.findByText("Trip resumed")).toBeInTheDocument();
+    expect(screen.getByText(/by Ana Reyes/)).toBeInTheDocument();
+    expect(screen.getByText("Continue slowly.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume trip" })).toBeNull();
   });
 
   it("copies the customer's tracking link", async () => {

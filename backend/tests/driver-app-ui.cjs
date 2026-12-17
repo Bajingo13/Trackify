@@ -9,15 +9,8 @@ const { spawn } = require("child_process");
 require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 const mysql = require("mysql2/promise");
 
-/**
- * The demo driver with a known PIN (DRV-001) has no active run, and a
- * delivered trip only stays visible for three days. Rather than depend on
- * whatever state the demo data is in, the test brings one of that driver's
- * delivered trips into the window, then puts the timestamp back afterwards.
- */
-const FIXTURE_TICKET = "DVO-2026-0022";
 async function db() {
-  return mysql.createConnection({
+  return mysql.createPool({
     host: process.env.DB_HOST, user: process.env.DB_USER,
     password: process.env.DB_PASSWORD, database: process.env.DB_NAME,
     port: Number(process.env.DB_PORT) || 3306,
@@ -25,16 +18,21 @@ async function db() {
 }
 async function arrangeFixture() {
   const c = await db();
-  const [[row]] = await c.execute("SELECT updated_at FROM trip_tickets WHERE ticket_no = ?", [FIXTURE_TICKET]);
-  await c.execute("UPDATE trip_tickets SET updated_at = NOW() WHERE ticket_no = ?", [FIXTURE_TICKET]);
-  await c.end();
-  return row ? row.updated_at : null;
+  try {
+    const { prepareDriverFixture } = await import("./_driver-fixture.mjs");
+    return await prepareDriverFixture(c);
+  } finally {
+    await c.end();
+  }
 }
-async function restoreFixture(original) {
+async function restoreFixture() {
   const c = await db();
-  if (original) await c.execute("UPDATE trip_tickets SET updated_at = ? WHERE ticket_no = ?", [original, FIXTURE_TICKET]);
-  await c.execute("DELETE FROM trip_expenses WHERE submitted_by_driver_id IS NOT NULL AND receipt_no = ?", ["OR-UIQA-1"]);
-  await c.end();
+  try {
+    const { prepareDriverFixture } = await import("./_driver-fixture.mjs");
+    await prepareDriverFixture(c);
+  } finally {
+    await c.end();
+  }
 }
 
 const ORIGIN = process.env.DRV_ORIGIN || "http://localhost:8443";
@@ -42,14 +40,14 @@ const API = "http://localhost:5000";
 const PORT = 9455;
 const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const RECEIPT = path.resolve(__dirname, "receipt.png");
-let arrangedUpdatedAt = null;
+let fixture = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log(`ok    ${n}`); } else { fail++; console.log(`FAIL  ${n} ${x}`); } };
 
 async function main() {
-  arrangedUpdatedAt = await arrangeFixture();
+  fixture = await arrangeFixture();
   const chrome = spawn(CHROME, [
     `--remote-debugging-port=${PORT}`, "--headless=new", "--disable-gpu", "--hide-scrollbars",
     `--user-data-dir=${process.env.TEMP}/drvqa-${Date.now()}`, "--window-size=430,900", "about:blank",
@@ -66,15 +64,29 @@ async function main() {
   let id = 0; const pending = new Map(); const errors = [];
   ws.on("message", (raw) => {
     const m = JSON.parse(raw.toString());
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+    if (m.id && pending.has(m.id)) {
+      const request = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) request.reject(new Error(`${request.method}: ${m.error.message}`));
+      else request.resolve(m.result);
+      return;
+    }
     if (m.method === "Runtime.exceptionThrown") {
       errors.push(String(m.params.exceptionDetails?.exception?.description || "").split("\n")[0]);
     }
   });
-  await new Promise((r) => ws.on("open", r));
+  ws.on("close", () => {
+    for (const request of pending.values()) request.reject(new Error("Chrome debugging socket closed"));
+    pending.clear();
+  });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Chrome debugging socket did not open")), 5000);
+    ws.once("open", () => { clearTimeout(timer); resolve(); });
+    ws.once("error", (error) => { clearTimeout(timer); reject(error); });
+  });
   const send = (method, params = {}) => new Promise((res, rej) => {
     const i = ++id;
-    pending.set(i, (m) => (m.error ? rej(new Error(method + ": " + m.error.message)) : res(m.result)));
+    pending.set(i, { resolve: res, reject: rej, method });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
   const evalJs = async (e, awaitPromise = false) => {
@@ -89,7 +101,10 @@ async function main() {
 
   // ---- 1. PIN sign-in through the real form ----
   await send("Page.navigate", { url: ORIGIN + "/driver" });
-  await sleep(2500);
+  await sleep(1500);
+  await evalJs(`localStorage.setItem("ttms_driver_device", ${JSON.stringify(fixture.phoneKey)})`);
+  await send("Page.reload");
+  await sleep(2000);
 
   const typed = await evalJs(`
     (function () {
@@ -99,8 +114,8 @@ async function main() {
       };
       const inputs = [...document.querySelectorAll("input")];
       if (inputs.length < 2) return "inputs:" + inputs.length;
-      set(inputs[0], "DRV-001");
-      set(inputs[1], "1234");
+      set(inputs[0], ${JSON.stringify(fixture.employeeNo)});
+      set(inputs[1], ${JSON.stringify(fixture.pin)});
       const b = [...document.querySelectorAll("button")].find(x => /sign in|log ?in|continue/i.test(x.textContent));
       if (!b) return "no submit button";
       b.click();
@@ -120,7 +135,7 @@ async function main() {
       // The current driver home uses a prominent current-trip button and
       // compact trip rows; keep the legacy selector for older deployments.
       const cards = [...document.querySelectorAll("button.dr-current, button.dr-row, .dr-card")];
-      const c = cards.find(x => /DVO-|TT-/.test(x.innerText));
+      const c = cards.find(x => x.innerText.includes(${JSON.stringify(fixture.ticketNo)}));
       if (!c) return "no trip cards";
       c.click();
       return "clicked";
@@ -227,8 +242,8 @@ async function main() {
     check("cleanup: QA claim removed", del.ok, `status=${del.status}`);
   }
 
-  await restoreFixture(arrangedUpdatedAt);
-  arrangedUpdatedAt = null;
+  await restoreFixture();
+  fixture = null;
 
   console.log(`\n==== ${pass} passed, ${fail} failed ====`);
   // let the socket and browser finish closing before exiting, otherwise
@@ -240,9 +255,9 @@ async function main() {
 }
 
 main().catch(async (e) => {
-  if (arrangedUpdatedAt) {
-    try { await restoreFixture(arrangedUpdatedAt); } catch { /* retain the original error */ }
-  }
   console.error("ERR", e.message);
-  process.exit(2);
+  process.exitCode = 2;
+  if (fixture) {
+    try { await restoreFixture(); } catch { /* retain the original error */ }
+  }
 });

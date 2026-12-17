@@ -138,6 +138,14 @@ export async function pendingCount(ownerId) {
   };
 }
 
+/** Whether this phone is still holding a proof-of-delivery for one trip. */
+export async function hasPendingDelivery(ownerId, tripId) {
+  const trip = Number(tripId);
+  if (!Number.isInteger(trip) || trip <= 0) return false;
+  const path = `/trips/${trip}/deliver`;
+  return (await pending(ownerId)).some((row) => row.kind === "deliver" && row.path === path);
+}
+
 /**
  * Keep one GPS reading for the trail, at most one a minute per trip and
  * MAX_TRAIL_PER_TRIP in all. `point` is { clientRef, capturedAt, lat, lng, ... }.
