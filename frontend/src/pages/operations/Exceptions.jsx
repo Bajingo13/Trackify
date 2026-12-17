@@ -148,14 +148,19 @@ const SEVERITY_OPTIONS = ["all", "critical", "warning", "info"];
 
 function ExceptionDetail({ exception, onClose, onAcknowledge, onResolve, onChanged, busy }) {
   const [resolutionNotes, setResolutionNotes] = useState("");
+  const [tripDecisionAvailable, setTripDecisionAvailable] = useState(false);
 
   useEffect(() => {
     setResolutionNotes(exception?.resolutionNotes || "");
+    setTripDecisionAvailable(false);
   }, [exception]);
 
   if (!exception) return null;
 
   const isPause = exception.sourceKind === "pause";
+  // reported by the driver panel from the server, not guessed from the title: while the
+  // driver is still on the road, Resume trip / Cancel trip replaces the generic Resolve
+  const hasControlledTripDecision = tripDecisionAvailable;
   // settled in Fleet → Inspections (approve departure / mark reviewed), not here
   const isInspection = exception.sourceKind === "inspection";
 
@@ -210,7 +215,11 @@ function ExceptionDetail({ exception, onClose, onAcknowledge, onResolve, onChang
             </section>
           )}
 
-          <DriverReportPanel exception={exception} onChanged={onChanged} />
+          <DriverReportPanel
+            exception={exception}
+            onChanged={onChanged}
+            onTripDecisionAvailable={setTripDecisionAvailable}
+          />
 
           {exception.resolutionNotes && !isPause && (
             <section className="ops-exception-resolution" aria-labelledby="exception-resolution-title">
@@ -219,7 +228,7 @@ function ExceptionDetail({ exception, onClose, onAcknowledge, onResolve, onChang
             </section>
           )}
 
-          {exception.status !== "resolved" && !isPause && !isInspection && (
+          {exception.status !== "resolved" && !isPause && !isInspection && !hasControlledTripDecision && (
             <div className="ops-form-group ops-exception-resolve">
               <label className="ops-form-label" htmlFor="resolution-notes">
                 How was this resolved? <span aria-hidden="true">*</span>
@@ -272,7 +281,7 @@ function ExceptionDetail({ exception, onClose, onAcknowledge, onResolve, onChang
               </button>
             </Can>
           )}
-          {exception.status !== "resolved" && !isPause && !isInspection && (
+          {exception.status !== "resolved" && !isPause && !isInspection && !hasControlledTripDecision && (
             <Can permission="exception.resolve">
               <button
                 className="ops-btn ops-btn-primary"

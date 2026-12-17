@@ -1,6 +1,7 @@
 import db from "../../config/db.js";
 import * as pauses from "./pause.service.js";
 import * as support from "./support.service.js";
+import * as assistance from "./assistance.service.js";
 import * as deliveryReports from "../operations/deliveryReports.service.js";
 
 /**
@@ -20,7 +21,22 @@ import * as deliveryReports from "../operations/deliveryReports.service.js";
  */
 
 const NOT_HANDLED = { handled: false };
+const FINAL_ASSISTANCE = new Set(["resumed", "cancelled"]);
+/** Driver concerns that can stop a moving delivery, and so need a Resume or Stop decision. */
+const TRIP_DECISION_CATEGORIES = ["trip", "vehicle", "safety"];
 const reply = (status, body) => ({ handled: true, status, body });
+
+/**
+ * Whether Operations must choose Resume trip or Stop trip before this concern
+ * can be closed. Only while the delivery is still on the road: once the trip is
+ * delivered, returned or closed, the decision no longer applies and the usual
+ * Resolve takes over, so an exception can never be left with no way to close it.
+ */
+function needsTripDecision({ tripStatus, category, assistance }) {
+  if (tripStatus !== "in_transit") return false;
+  if (assistance) return !FINAL_ASSISTANCE.has(assistance.status);
+  return TRIP_DECISION_CATEGORIES.includes(category);
+}
 
 /** The exception, and what it came from — within the branch being operated in. */
 async function sourceOf({ companyId, branchId }, exceptionId) {
@@ -84,18 +100,44 @@ export async function driverReport(context, exceptionId) {
   if (ex.sourceKind !== "support") return { report: null };
 
   const [[ticket]] = await db.execute(
-    `SELECT ticket_id AS id, status, subject, category, priority, driver_name AS driverName, assigned_name AS assignedName
-       FROM support_tickets WHERE ticket_id = ? AND company_id = ? AND branch_id = ? LIMIT 1`,
+    `SELECT t.ticket_id AS id, t.status, t.subject, t.category, t.priority,
+            t.driver_name AS driverName, t.assigned_name AS assignedName,
+            tt.status AS tripStatus
+       FROM support_tickets t
+       LEFT JOIN trip_tickets tt ON tt.trip_ticket_id = t.trip_ticket_id
+      WHERE t.ticket_id = ? AND t.company_id = ? AND t.branch_id = ? LIMIT 1`,
     [ex.sourceId, context.companyId, context.branchId]
   );
   if (!ticket) return { report: null };
+  const assistanceRequest = await assistance.detailForTicket({
+    companyId: context.companyId, branchId: context.branchId, ticketId: ticket.id,
+  });
   return {
     report: {
       kind: "support",
       ticketId: ticket.id,
       ticket: { ...ticket, ticketNo: support.ticketNo(ticket.id) },
+      assistance: assistanceRequest,
+      // the Resume / Stop panel is shown, and the generic Resolve held back, only while this is true
+      tripDecisionNeeded: needsTripDecision({
+        tripStatus: ticket.tripStatus, category: ticket.category, assistance: assistanceRequest,
+      }),
     },
   };
+}
+
+/** Apply an Operations decision only to an assistance-sourced exception. */
+export async function decideAssistance({ context, user, exceptionId, decision, note }) {
+  const ex = await sourceOf(context, exceptionId);
+  if (!ex) return { status: 404, error: "Exception not found." };
+  if (ex.sourceKind !== "support") return { status: 409, error: "This exception is not an assistance request." };
+  const request = await assistance.detailForTicket({
+    companyId: context.companyId, branchId: context.branchId, ticketId: ex.sourceId,
+  });
+  return assistance.decide({
+    context, user, ticketId: ex.sourceId, decision, note,
+    createIfMissing: request ? null : { tripId: ex.tripId },
+  });
 }
 
 /** A photograph on the pause behind an exception. */
@@ -148,6 +190,9 @@ export async function acknowledge({ context, user, exceptionId }) {
     context, user, id: ex.sourceId, input: { status: "in_progress", assignToMe: true },
   });
   if (result.error) return reply(result.status, { success: false, message: result.error });
+  await assistance.markUnderReview({
+    companyId: context.companyId, branchId: context.branchId, ticketId: ex.sourceId,
+  });
   return reply(200, { success: true, message: "Exception acknowledged." });
 }
 
@@ -195,6 +240,26 @@ export async function resolve({ context, user, exceptionId, notes }) {
     return reply(200, { success: true, message: "Exception resolved. The driver has been told." });
   }
   if (ex.sourceKind !== "support") return NOT_HANDLED;
+
+  const [[concern]] = await db.execute(
+    `SELECT t.category, tt.status AS tripStatus
+       FROM support_tickets t
+       LEFT JOIN trip_tickets tt ON tt.trip_ticket_id = t.trip_ticket_id
+      WHERE t.ticket_id = ? AND t.company_id = ? AND t.branch_id = ? LIMIT 1`,
+    [ex.sourceId, context.companyId, context.branchId]
+  );
+  // a trip still on the road needs an explicit Resume or Stop, never a silent close
+  if (concern?.tripStatus === "in_transit") {
+    const assistanceRequest = await assistance.detailForTicket({
+      companyId: context.companyId, branchId: context.branchId, ticketId: ex.sourceId,
+    });
+    if (needsTripDecision({ ...concern, assistance: assistanceRequest })) {
+      return reply(409, {
+        success: false,
+        message: "This driver is still on the road. Talk to the driver, then choose Resume trip or Stop trip.",
+      });
+    }
+  }
 
   const said = await support.replyAsStaff({ context, user, id: ex.sourceId, input: { body: notes } });
   // a request already closed cannot be written on; it can still be settled below

@@ -153,6 +153,11 @@ export function resumePause(exceptionId, { note, customerMessage } = {}) {
   return post(`/operations/exceptions/${exceptionId}/pause/resume`, { note, customerMessage });
 }
 
+/** Operations' controlled decision for a driver's Request Assistance case. */
+export function decideAssistance(exceptionId, decision, note) {
+  return post(`/operations/exceptions/${exceptionId}/assistance/${decision}`, { note });
+}
+
 /** The conversation with the driver behind an exception. */
 export async function getDriverThread(exceptionId) {
   const response = await get(`/operations/exceptions/${exceptionId}/driver-report/thread`);

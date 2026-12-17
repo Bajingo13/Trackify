@@ -587,6 +587,43 @@ test("the panel only ever reads the report of an exception in the branch being o
   });
 });
 
+test("an active trip concern cannot bypass the agreed Resume or Stop outcomes through generic resolve", async () => {
+  await withDb((sql) => {
+    if (sql.includes("FROM operational_exceptions")) {
+      return [[{ id: 5, status: "acknowledged", sourceKind: "support", sourceId: 41, tripId: 31 }]];
+    }
+    if (sql.includes("FROM trip_assistance_requests")) return [[]];
+    if (sql.includes("SELECT t.category, tt.status AS tripStatus")) {
+      return [[{ category: "trip", tripStatus: "in_transit" }]];
+    }
+    throw new Error(`unexpected query: ${sql}`);
+  }, async (calls) => {
+    const result = await bridge.resolve({ context, user: staff, exceptionId: 5, notes: "Fixed" });
+    assert.equal(result.handled, true);
+    assert.equal(result.status, 409);
+    assert.match(result.body.message, /Resume trip or Stop trip/);
+    assert.ok(calls.every((call) => !call.sql.startsWith("UPDATE ") && !call.sql.startsWith("INSERT ")));
+  });
+});
+
+test("an assistance request still open when the trip is delivered does not block the usual resolve", async () => {
+  await withDb((sql) => {
+    if (sql.includes("FROM operational_exceptions")) {
+      return [[{ id: 5, status: "acknowledged", sourceKind: "support", sourceId: 41, tripId: 31 }]];
+    }
+    if (sql.includes("SELECT t.category, tt.status AS tripStatus")) {
+      return [[{ category: "vehicle", tripStatus: "delivered" }]];
+    }
+    if (sql.includes("FROM trip_assistance_requests")) {
+      throw new Error("the open request must not be consulted once the trip is off the road");
+    }
+    return [[]];
+  }, async () => {
+    const result = await bridge.resolve({ context, user: staff, exceptionId: 5, notes: "Delivered after the stop." });
+    assert.doesNotMatch(String(result.body?.message), /still on the road/);
+  });
+});
+
 /* ---- the conversation behind an exception ---- */
 
 test("the conversation is only read for an exception a driver filed, in this branch", async () => {

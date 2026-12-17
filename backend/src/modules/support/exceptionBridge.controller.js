@@ -64,6 +64,51 @@ export const approve = decision("approve");
 export const decline = decision("decline");
 export const resume = decision("resume");
 
+/* POST /api/v1/operations/exceptions/:id/assistance/:decision
+ *
+ * The routes are deliberately explicit (one route per permitted decision), so
+ * pass that decision into the handler instead of reading a non-existent URL
+ * parameter from paths such as /assistance/resume. */
+export const assistanceDecision = (decisionName) => async (req, res) => {
+  const exceptionId = idOf(req);
+  if (!exceptionId) return res.status(404).json({ success: false, message: "Exception not found." });
+  const user = await bridge.loadStaffUser(req.user.userId, req.user.email);
+  const result = await bridge.decideAssistance({
+    context: req.context,
+    user,
+    exceptionId,
+    decision: decisionName,
+    note: req.body?.note,
+  });
+  if (result.error) return res.status(result.status).json({ success: false, message: result.error });
+  await recordAudit(req, {
+    module: "operations",
+    action: `assistance.${decisionName}`,
+    entityType: "trip_assistance_request",
+    entityId: result.request.id,
+    summary: `${user.name} chose ${decisionName === "resume" ? "Resume trip" : "Stop trip"} for ${result.tripNo}`,
+    metadata: { exceptionId, tripId: result.request.tripId, note: result.request.decisionNote },
+  });
+  if (decisionName === "cancel") {
+    // the same trip-level audit entry the lifecycle writes for any in_transit → returned
+    await recordAudit(req, {
+      module: "operations",
+      action: "trip.return",
+      entityType: "trip_ticket",
+      entityId: result.request.tripId,
+      summary: `Mark returned trip ${result.tripNo}`,
+      metadata: { from: "in_transit", to: "returned", remarks: result.request.decisionNote, source: "assistance" },
+    });
+  }
+  res.json({
+    success: true,
+    message: decisionName === "resume"
+      ? `${result.tripNo} resumed. The driver has been told to continue.`
+      : `${result.tripNo} stopped. The driver has been told to bring the load back, and the trip is marked Returned.`,
+    data: result.request,
+  });
+};
+
 /* GET /api/v1/operations/exceptions/:id/driver-report/thread */
 export async function thread(req, res) {
   const exceptionId = idOf(req);

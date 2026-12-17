@@ -66,6 +66,9 @@ const TICKET_SELECT = `
          t.driver_id AS driverId, t.driver_name AS driverName,
          t.trip_ticket_id AS tripId, tt.ticket_no AS tripNo,
          t.category, t.priority, t.subject, t.status,
+         ar.assistance_id AS assistanceId, ar.status AS assistanceStatus,
+         ar.requested_at AS assistanceRequestedAt, ar.decided_at AS assistanceDecidedAt,
+         ar.decided_by_name AS assistanceDecidedByName, ar.decision_note AS assistanceDecisionNote,
          t.assigned_user_id AS assignedUserId, t.assigned_name AS assignedName,
          t.created_at AS createdAt, t.updated_at AS updatedAt, t.resolved_at AS resolvedAt,
          t.driver_last_read_message_id AS driverLastRead,
@@ -85,7 +88,8 @@ const TICKET_SELECT = `
          (SELECT p.status FROM trip_pauses p WHERE p.ticket_id = t.ticket_id LIMIT 1) AS pauseStatus,
          (SELECT p.reason FROM trip_pauses p WHERE p.ticket_id = t.ticket_id LIMIT 1) AS pauseReason
     FROM support_tickets t
-    LEFT JOIN trip_tickets tt ON tt.trip_ticket_id = t.trip_ticket_id`;
+    LEFT JOIN trip_tickets tt ON tt.trip_ticket_id = t.trip_ticket_id
+    LEFT JOIN trip_assistance_requests ar ON ar.ticket_id = t.ticket_id`;
 
 const snippet = (text) => {
   const s = String(text ?? "").replace(/\s+/g, " ").trim();
@@ -114,6 +118,14 @@ function ticketView(row, side) {
     acknowledgedAt: row.firstResponseAt || null,
     // a request that asks to pause a delivery says so, in the list as in the thread
     pause: row.pauseId ? { id: row.pauseId, status: row.pauseStatus, reason: row.pauseReason } : null,
+    assistance: row.assistanceId ? {
+      id: row.assistanceId,
+      status: row.assistanceStatus,
+      requestedAt: row.assistanceRequestedAt,
+      decidedAt: row.assistanceDecidedAt,
+      decidedByName: row.assistanceDecidedByName,
+      decisionNote: row.assistanceDecisionNote,
+    } : null,
     lastBody: snippet(row.lastBody),
     lastSender: row.lastSender,
     unread,
@@ -211,7 +223,8 @@ export async function unreadListForDriver({ driverId, companyId }, limit = 20) {
 /** A trip this driver is, or was, assigned to — the only kind they may link a request to. */
 async function driverTrip({ driverId, companyId, tripId }) {
   const [[trip]] = await db.execute(
-    `SELECT tt.trip_ticket_id AS id, tt.branch_id AS branchId
+    `SELECT tt.trip_ticket_id AS id, tt.branch_id AS branchId, tt.status,
+            ta.is_current AS isCurrent
        FROM trip_assignments ta
        JOIN trip_tickets tt ON tt.trip_ticket_id = ta.trip_ticket_id
       WHERE ta.driver_id = ? AND tt.company_id = ? AND tt.trip_ticket_id = ? LIMIT 1`,
@@ -305,7 +318,11 @@ export async function createForDriver({ driver, input }) {
   if (bodyError) return { status: 400, error: bodyError };
   const category = CATEGORIES.includes(input.category) ? input.category : null;
   if (!category) return { status: 400, error: "Choose what your request is about." };
-  const priority = input.urgent ? "urgent" : "normal";
+  const assistance = input.requestType === "assistance";
+  if (assistance && !EXCEPTION_CATEGORIES.has(category)) {
+    return { status: 400, error: "Assistance requests must be about the trip, vehicle or safety." };
+  }
+  const priority = assistance || input.urgent ? "urgent" : "normal";
   const clientRef = checkClientRef(input.clientRef);
 
   if (clientRef) {
@@ -321,6 +338,9 @@ export async function createForDriver({ driver, input }) {
   if (input.tripId != null && input.tripId !== "") {
     const trip = await driverTrip({ driverId: driver.driverId, companyId: driver.companyId, tripId: Number(input.tripId) });
     if (!trip) return { status: 404, error: "That trip isn't one of yours." };
+    if (assistance && (!trip.isCurrent || trip.status !== "in_transit")) {
+      return { status: 409, error: "Request Assistance is only available for your current in-transit trip." };
+    }
     tripId = trip.id;
     branchId = trip.branchId;
   } else if (EXCEPTION_CATEGORIES.has(category)) {
@@ -329,6 +349,9 @@ export async function createForDriver({ driver, input }) {
       tripId = onTheRoad.id;
       branchId = onTheRoad.branchId;
     }
+  }
+  if (assistance && !tripId) {
+    return { status: 409, error: "Choose the in-transit trip that needs assistance." };
   }
   if (!branchId) {
     return { status: 409, error: "Your driver record isn't assigned to a branch yet, so this can't be sent. Please ask your supervisor." };
@@ -346,11 +369,41 @@ export async function createForDriver({ driver, input }) {
   let id;
   try {
     await conn.beginTransaction();
+    if (assistance) {
+      const [[lockedTrip]] = await conn.execute(
+        `SELECT tt.status, ta.driver_id AS driverId
+           FROM trip_tickets tt
+           JOIN trip_assignments ta ON ta.trip_ticket_id = tt.trip_ticket_id AND ta.is_current = TRUE
+          WHERE tt.trip_ticket_id = ? AND tt.company_id = ? FOR UPDATE`,
+        [tripId, driver.companyId]
+      );
+      if (!lockedTrip || lockedTrip.status !== "in_transit" || Number(lockedTrip.driverId) !== Number(driver.driverId)) {
+        await conn.rollback();
+        return { status: 409, error: "This trip is no longer your active in-transit assignment. Refresh your trips before sending." };
+      }
+      const [[active]] = await conn.execute(
+        `SELECT assistance_id AS id FROM trip_assistance_requests
+          WHERE trip_ticket_id = ? AND status IN ('pending','under_review') LIMIT 1`,
+        [tripId]
+      );
+      if (active) {
+        await conn.rollback();
+        return { status: 409, error: "This trip already has an active assistance request. Open it to continue the conversation." };
+      }
+    }
     ({ id } = await createTicketTx(conn, { driver, branchId, tripId, category, priority, subject, body, clientRef }));
+    if (assistance) {
+      await conn.execute(
+        `INSERT INTO trip_assistance_requests
+           (company_id, branch_id, trip_ticket_id, ticket_id, driver_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [driver.companyId, branchId, tripId, id, driver.driverId]
+      );
+    }
     if (EXCEPTION_CATEGORIES.has(category)) {
       await openForTicket(conn, {
         companyId: driver.companyId, branchId, tripId, ticketId: id, category, priority,
-        driverName: driver.name, subject, body,
+        driverName: driver.name, subject, body, requestType: assistance ? "assistance" : "general",
       });
     }
     await conn.commit();
@@ -455,7 +508,8 @@ export const REOPEN_DAYS = 30;
 export async function reopenForDriver({ driver, id }) {
   const [[ticket]] = await db.execute(
     `SELECT t.ticket_id AS id, t.branch_id AS branchId, t.status, t.resolved_at AS resolvedAt,
-            (SELECT COUNT(*) FROM trip_pauses p WHERE p.ticket_id = t.ticket_id) AS pauses
+            (SELECT COUNT(*) FROM trip_pauses p WHERE p.ticket_id = t.ticket_id) AS pauses,
+            (SELECT COUNT(*) FROM trip_assistance_requests a WHERE a.ticket_id = t.ticket_id) AS assistanceRequests
        FROM support_tickets t
       WHERE t.ticket_id = ? AND t.driver_id = ? AND t.company_id = ? LIMIT 1`,
     [id, driver.driverId, driver.companyId]
@@ -466,6 +520,9 @@ export async function reopenForDriver({ driver, id }) {
   }
   if (Number(ticket.pauses) > 0) {
     return { status: 409, error: "A pause request cannot be reopened. If the problem is back, send a new one." };
+  }
+  if (Number(ticket.assistanceRequests) > 0) {
+    return { status: 409, error: "An Operations assistance decision cannot be reopened. Send a new request if the situation changed." };
   }
   const finished = ticket.resolvedAt ? new Date(ticket.resolvedAt).getTime() : null;
   if (finished && Date.now() - finished > REOPEN_DAYS * 24 * 60 * 60 * 1000) {

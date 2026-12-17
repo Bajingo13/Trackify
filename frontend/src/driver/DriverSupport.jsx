@@ -113,7 +113,7 @@ function SupportRow({ ticket, onOpen }) {
           <Badge tone={badge.tone}>{badge.label}</Badge>
           <span className="dr-claim-meta">
             <span>{ticket.ticketNo}</span>
-            <span>{ticket.pause ? "Pause request" : categoryLabel(ticket.category)}</span>
+            <span>{ticket.pause ? "Pause request" : ticket.assistance ? "Operations assistance" : categoryLabel(ticket.category)}</span>
             {ticket.priority === "urgent" && <span className="warn">Urgent</span>}
           </span>
         </span>
@@ -163,7 +163,7 @@ function HistoryRow({ ticket, heldMinutes, onOpen }) {
           <Badge tone={outcome.tone}>{outcome.label}</Badge>
           <span className="dr-claim-meta">
             <span>{ticket.ticketNo}</span>
-            <span>{ticket.pause ? "Pause request" : categoryLabel(ticket.category)}</span>
+            <span>{ticket.pause ? "Pause request" : ticket.assistance ? "Operations assistance" : categoryLabel(ticket.category)}</span>
             {when && <span>{day(when)}</span>}
             {held && ticket.pause?.status === "resumed" && <span>Held {held}</span>}
           </span>
@@ -187,6 +187,7 @@ function SupportHub({ tab, onTab, onCompose, onPause, onOpen, onBack }) {
       .catch((e) => setErr(e.message || "Could not load your requests."))
     driverPauseHistory().then(setPauses).catch(() => setPauses((cur) => cur ?? []))
   }, [])
+
   useRefresh(load, POLL_LIST_MS)
 
   const faqAction = (action) => (action === "pause" ? onPause() : onCompose())
@@ -390,7 +391,10 @@ function SupportForm({ preset, onBack, onDone, onOpen, returnLabel = "Help & Sup
   useEffect(() => {
     let live = true
     driverTrips()
-      .then((rows) => { if (live) setTrips(rows.slice(0, 6)) })
+      .then((rows) => {
+        if (!live) return
+        setTrips(rows.slice(0, 6))
+      })
       .catch(() => { /* linking a run is optional */ })
     return () => { live = false }
   }, [])
@@ -440,7 +444,7 @@ function SupportForm({ preset, onBack, onDone, onOpen, returnLabel = "Help & Sup
           </span>
           <h2 className="dr-done-title">Sent to the office</h2>
           <p className="dr-done-text">
-            {`Your request is ${sent.ticket?.ticketNo || "in"}. Replies appear here, and a dot shows on the help button when there is one.`}
+            {`Your request is ${sent.ticket?.ticketNo || "in"}. The office can reply here, and a dot appears on Help when there is an update.`}
           </p>
         </div>
         {sent.ticket?.id && (
@@ -455,7 +459,11 @@ function SupportForm({ preset, onBack, onDone, onOpen, returnLabel = "Help & Sup
 
   return (
     <form className="dr-scroll dr-claimform" onSubmit={submit} noValidate>
-      <DetailHead title={emergency ? "Emergency" : "New request"} sub="The office will reply here" onBack={onBack} />
+      <DetailHead
+        title={emergency ? "Emergency" : "New request"}
+        sub="The office will reply here"
+        onBack={onBack}
+      />
 
       {emergency && <EmergencyLineCard />}
 

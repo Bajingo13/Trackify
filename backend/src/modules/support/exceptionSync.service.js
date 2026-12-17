@@ -54,8 +54,10 @@ export async function openForPause(runner, {
 /** A concern a driver filed in Help & Support that touches the delivery. Idempotent per request. */
 export async function openForTicket(runner, {
   companyId, branchId, tripId = null, ticketId, category, priority, driverName, subject, body,
+  requestType = "general",
 }) {
-  const severity = category === "safety" || priority === "urgent" ? "critical" : "warning";
+  const assistance = requestType === "assistance";
+  const severity = assistance || category === "safety" || priority === "urgent" ? "critical" : "warning";
   await runner.execute(
     `INSERT INTO operational_exceptions
        (company_id, branch_id, trip_ticket_id, source_kind, source_id, exception_type, severity, title, description)
@@ -63,8 +65,8 @@ export async function openForTicket(runner, {
      ON DUPLICATE KEY UPDATE exception_id = exception_id`,
     [
       companyId, branchId, tripId, ticketId, severity,
-      `Driver report: ${subject}`.slice(0, 200),
-      `${driverName}: ${body}`.slice(0, 4000),
+      `${assistance ? "Assistance requested" : "Driver report"}: ${subject}`.slice(0, 200),
+      `${driverName}: ${body}${assistance ? "\nThe driver needs an operational decision from the office." : ""}`.slice(0, 4000),
     ]
   );
 }

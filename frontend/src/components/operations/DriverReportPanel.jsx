@@ -5,6 +5,7 @@ import { usePermissions } from "../../auth/permissions";
 import { useToast } from "../shared/Toast";
 import {
   approvePause,
+  decideAssistance,
   declinePause,
   getDriverReport,
   getDriverThread,
@@ -24,6 +25,23 @@ const PAUSE_STATUS = {
   resumed: { label: "Resumed", tone: "ok" },
   cancelled: { label: "Withdrawn", tone: "muted" },
 };
+
+// The office's Resume / Cancel decision on a driver who may not be able to continue.
+const ASSISTANCE_STATUS = {
+  pending: { label: "Waiting for the office", tone: "warn" },
+  under_review: { label: "Office is reviewing", tone: "warn" },
+  resumed: { label: "Trip resumed", tone: "ok" },
+  cancelled: { label: "Trip stopped: load coming back", tone: "danger" },
+};
+
+const NOTE_MAX = 500;
+// Ready-made messages for the most common outcomes; staff can tap one and edit it.
+const QUICK_MESSAGES = [
+  "The problem is fixed. Continue the trip as planned.",
+  "Drive slowly and call the office when you arrive.",
+  "Stop in a safe place and wait for our call.",
+  "Bring the load back to the warehouse.",
+];
 
 const DELIVERY_STATUS = {
   open: { label: "Waiting for a decision", tone: "warn" },
@@ -179,7 +197,7 @@ function CustomerLink({ tripTicketId }) {
  * resume. Everything the office does about it happens here, so the exception
  * and the delivery cannot disagree.
  */
-export default function DriverReportPanel({ exception, onChanged }) {
+export default function DriverReportPanel({ exception, onChanged, onTripDecisionAvailable }) {
   const { addToast } = useToast();
   const { can } = usePermissions();
   const [report, setReport] = useState(undefined);
@@ -198,6 +216,10 @@ export default function DriverReportPanel({ exception, onChanged }) {
   );
   // reloaded when the exception itself changes underneath (a realtime refresh, a decision elsewhere)
   useEffect(() => { load(); }, [load, exception.status, exception.resolvedAt]);
+  useEffect(() => {
+    // tells the page to hold back its generic Resolve while Resume / Cancel is the way to close this
+    onTripDecisionAvailable?.(report?.kind === "support" && Boolean(report.tripDecisionNeeded));
+  }, [onTripDecisionAvailable, report]);
 
   if (!exception.sourceKind) return null;
   if (report === undefined) return <div className="drp-muted">Loading the driver's report…</div>;
@@ -225,7 +247,14 @@ export default function DriverReportPanel({ exception, onChanged }) {
   }
 
   const pause = report.kind === "pause" ? report.pause : null;
+  const assistance = report.kind === "support" ? report.assistance : null;
+  // the Resume / Cancel choice is offered only while the driver is still on the road
+  const decisionNeeded = report.kind === "support" && Boolean(report.tripDecisionNeeded);
+  const assistanceStatus = assistance
+    ? ASSISTANCE_STATUS[assistance.status] || { label: assistance.status.replace(/_/g, " "), tone: "muted" }
+    : decisionNeeded ? ASSISTANCE_STATUS.pending : null;
   const canDecide = can("exception.resolve");
+  const canCancel = canDecide && can("trip.cancel");
 
   async function act(kind, fn) {
     setError("");
@@ -356,11 +385,15 @@ export default function DriverReportPanel({ exception, onChanged }) {
 
   return (
     <div className="drp">
+      {!pause && can("support.read") && (
+        <Thread exceptionId={id} canReply={can("support.manage")} refreshKey={threadKey} />
+      )}
+
       <section className="drp-section" aria-label="Driver report">
         <div className="drp-head">
           <h4 className="drp-h">
             {pause ? <PauseCircle size={15} /> : <LifeBuoy size={15} />}
-            {pause ? "Driver's pause request" : "Driver's concern"}
+            {pause ? "Driver's pause request" : assistance ? "Driver requested Operations assistance" : "Driver's concern"}
           </h4>
           {status && <span className="drp-chip" data-tone={status.tone}>{status.label}</span>}
         </div>
@@ -512,19 +545,128 @@ export default function DriverReportPanel({ exception, onChanged }) {
             )}
           </>
         ) : (
-          <dl className="drp-facts">
-            <div><dt>Request</dt><dd>{report.ticket.ticketNo}</dd></div>
-            <div><dt>Topic</dt><dd>{report.ticket.category}</dd></div>
-            <div><dt>Priority</dt><dd>{report.ticket.priority}</dd></div>
-            <div><dt>Handled by</dt><dd>{report.ticket.assignedName || "Nobody yet"}</dd></div>
-            <div><dt>Subject</dt><dd>{report.ticket.subject}</dd></div>
-          </dl>
+          <>
+            <dl className="drp-facts">
+              <div><dt>Request</dt><dd>{report.ticket.ticketNo}</dd></div>
+              <div><dt>Topic</dt><dd>{report.ticket.category}</dd></div>
+              <div><dt>Priority</dt><dd>{report.ticket.priority}</dd></div>
+              <div><dt>Handled by</dt><dd>{report.ticket.assignedName || "Nobody yet"}</dd></div>
+              <div><dt>Subject</dt><dd>{report.ticket.subject}</dd></div>
+              {assistanceStatus && (
+                <div>
+                  <dt>Trip decision</dt>
+                  <dd><span className="drp-chip" data-tone={assistanceStatus.tone}>{assistanceStatus.label}</span></dd>
+                </div>
+              )}
+              {assistance?.decidedAt && (
+                <div><dt>Decided</dt><dd>{fmt(assistance.decidedAt)}{assistance.decidedByName ? ` by ${assistance.decidedByName}` : ""}</dd></div>
+              )}
+            </dl>
+
+            {decisionNeeded && canDecide && (
+              <div className="drp-decide drp-assistance-decision">
+                <strong>The driver is still on the road. What should happen next?</strong>
+                <ol className="drp-steps">
+                  <li>Call or message the driver and agree on what to do.</li>
+                  <li>Write the instructions below. The driver sees them in the Driver App.</li>
+                  <li>
+                    Choose <b>Resume trip</b> if the driver can safely continue, or <b>Stop trip</b> if the driver must not deliver. The load comes back and the trip is marked Returned.
+                  </li>
+                </ol>
+                <label className="ops-form-label" htmlFor={`drp-assistance-note-${id}`}>
+                  Message to the driver <span className="drp-required">(required)</span>
+                </label>
+                <p id={`drp-assistance-help-${id}`} className="drp-hint">
+                  The driver reads this in the Driver App. Keep it short and clear: what to do now, and where to go.
+                </p>
+                <div className="drp-quick" role="group" aria-label="Quick messages">
+                  <span className="drp-quick-label">Tap to use:</span>
+                  {QUICK_MESSAGES.map((text) => (
+                    <button
+                      key={text}
+                      type="button"
+                      className="drp-quick-chip"
+                      disabled={!!busy || note.length + text.length + 1 > NOTE_MAX}
+                      onClick={() => setNote((cur) => (cur.trim() ? `${cur.trim()}\n${text}` : text))}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  id={`drp-assistance-note-${id}`}
+                  className="ops-form-input ops-form-textarea drp-note"
+                  rows={3}
+                  maxLength={NOTE_MAX}
+                  placeholder="Example: The mechanic checked the brakes. Drive slowly to the drop-off and call us when you arrive."
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  disabled={!!busy}
+                  aria-required="true"
+                  aria-describedby={`drp-assistance-help-${id} drp-assistance-hint-${id}`}
+                />
+                <div className="drp-note-foot">
+                  <span id={`drp-assistance-hint-${id}`} className="drp-hint" data-tone={note.trim() ? "ok" : "warn"}>
+                    {note.trim() ? "Ready. Now choose Resume trip or Stop trip." : "Write a message first. The buttons unlock when you do."}
+                  </span>
+                  <span className="drp-count" data-tone={note.length > NOTE_MAX - 50 ? "warn" : undefined}>
+                    {note.length}/{NOTE_MAX}
+                  </span>
+                  {note && !busy && (
+                    <button type="button" className="drp-clear" onClick={() => setNote("")}>Clear</button>
+                  )}
+                </div>
+                {error && <div className="drp-error" role="alert">{error}</div>}
+                <div className="drp-actions drp-assistance-actions" aria-label="Trip outcome actions">
+                  <button
+                    type="button"
+                    className="ops-btn ops-btn-primary"
+                    disabled={!!busy || !note.trim()}
+                    onClick={() => act("resume-trip", () => decideAssistance(id, "resume", note))}
+                  >
+                    <PlayCircle size={14} /> {busy === "resume-trip" ? "Saving…" : "Resume trip"}
+                  </button>
+                  {canCancel && (
+                    <button
+                      type="button"
+                      className="ops-btn ops-btn-danger"
+                      disabled={!!busy || !note.trim()}
+                      onClick={() => {
+                        if (!window.confirm(
+                          "Stop this trip?\n\nThe driver will be told not to deliver and to bring the load back to the warehouse. "
+                          + "The trip will be marked Returned (not delivered). This cannot be undone.",
+                        )) return;
+                        // "cancel" is the API's name for this decision; on screen it is Stop trip
+                        act("stop-trip", () => decideAssistance(id, "cancel", note));
+                      }}
+                    >
+                      <X size={14} /> {busy === "stop-trip" ? "Stopping…" : "Stop trip"}
+                    </button>
+                  )}
+                </div>
+                {!canCancel && (
+                  <p className="drp-muted">Only staff allowed to cancel trips can see Stop trip. Ask a supervisor if the driver must not deliver.</p>
+                )}
+                <p className="drp-muted">
+                  Need a different driver or truck? Dispatch can only assign trips that have not left yet. Stop this trip, then create and dispatch a new one for the load.
+                </p>
+              </div>
+            )}
+
+            {assistance?.decisionNote && (
+              <div className="drp-answer">
+                <strong>Instructions sent to the driver:</strong> {assistance.decisionNote}
+              </div>
+            )}
+          </>
         )}
 
         {exception.tripTicketId && can("tracking.share") && <CustomerLink tripTicketId={exception.tripTicketId} />}
       </section>
 
-      {can("support.read") && <Thread exceptionId={id} canReply={can("support.manage")} refreshKey={threadKey} />}
+      {pause && can("support.read") && (
+        <Thread exceptionId={id} canReply={can("support.manage")} refreshKey={threadKey} />
+      )}
 
       {zoom && (
         <div className="drp-zoom" role="dialog" aria-label="Photo" onClick={() => setZoom(null)}>

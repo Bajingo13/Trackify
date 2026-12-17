@@ -110,13 +110,39 @@ describe("Help & Support", () => {
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
   })
 
-  it("offers four clear things to do, in words", async () => {
+  it("keeps the hub to four clear actions and the report form simple", async () => {
     render(<Harness />)
     expect(await screen.findByText("Nothing sent yet")).toBeInTheDocument()
     expect(screen.queryByRole("note")).toBeNull()
     for (const name of ["Pause delivery", "Report a problem", "Emergency", "FAQs and guides"]) {
       expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument()
     }
+    expect(screen.queryByRole("button", { name: /Request assistance/ })).toBeNull()
+  })
+
+  it("sends a trip concern to the office without an extra decision checklist", async () => {
+    state.create.mockResolvedValue({
+      success: true,
+      data: ticket({
+        id: 88, ticketNo: "SUP-000088", tripId: 31, tripNo: "TT-2026-000031",
+      }),
+    })
+    render(<Harness />)
+    fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }))
+    expect(screen.queryByText(/office decision/i)).toBeNull()
+    expect(await screen.findByRole("button", { name: "None" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Truck problem" }))
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Truck cannot safely move" } })
+    fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Brake pressure dropped near the checkpoint." } })
+    fireEvent.click(await screen.findByRole("button", { name: "TT-2026-000031" }))
+    fireEvent.click(screen.getByRole("button", { name: "Send to the office" }))
+
+    expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
+    expect(state.create).toHaveBeenCalledWith(expect.objectContaining({
+      category: "vehicle",
+      tripId: "31",
+    }))
+    expect(state.create.mock.calls[0][0]).not.toHaveProperty("requestType")
   })
 
   it("lists only the requests still being worked, and marks the ones with an answer not yet read", async () => {
@@ -244,7 +270,7 @@ describe("Help & Support", () => {
     fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "  Flat tyre on the highway " } })
     fireEvent.change(screen.getByLabelText(/What happened/), { target: { value: "Km 42, stopped on the shoulder" } })
     fireEvent.click(await screen.findByRole("button", { name: "TT-2026-000031" }))
-    fireEvent.click(screen.getByRole("checkbox"))
+    fireEvent.click(screen.getByRole("checkbox", { name: /This is urgent/ }))
     fireEvent.click(screen.getByRole("button", { name: "Send to the office" }))
 
     expect(await screen.findByText("Sent to the office")).toBeInTheDocument()
