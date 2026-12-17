@@ -3,6 +3,7 @@ import asyncHandler from "../../shared/asyncHandler.js";
 import requirePermission from "../../middleware/requirePermission.js";
 import * as controller from "./trips.controller.js";
 import * as pause from "../support/pause.controller.js";
+import { vehicleFit } from "./vehicleFit.service.js";
 
 const router = express.Router();
 
@@ -23,6 +24,13 @@ router.get(
   "/search",
   requirePermission("trip.read"),
   asyncHandler(controller.searchTrips)
+);
+
+/* Which vehicle types can carry a cargo weight — for the Create / Edit Trip form. */
+router.get(
+  "/vehicle-fit",
+  requirePermission("trip.create", "trip.update"),
+  asyncHandler(vehicleFit)
 );
 
 router.post(

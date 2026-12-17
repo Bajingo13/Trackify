@@ -297,6 +297,12 @@ export const cancelTrip = (id, body) => post(`/operations/trips/${id}/cancel`, b
 /* ---- assignment (dispatch) ---- */
 export const assignTrip = (id, body) => post(`/operations/dispatch/trips/${id}/assign`, body);
 
+/** The fleet's vehicle types and capacities, for the trip form's weight check. */
+export async function getVehicleFit() {
+  const res = await get("/operations/trips/vehicle-fit");
+  return res.data || { types: [], largestKg: null };
+}
+
 export async function getAssignableResources() {
   const res = await get("/fleet/availability");
   const pick = (rows) => (rows || []).filter((r) => r.availability === "available");

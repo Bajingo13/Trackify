@@ -11,7 +11,6 @@ import { getUnread } from "../../services/operations/chatService";
 import TripCard from "../../components/operations/TripCard";
 import VehicleCapacity from "../../components/fleet/VehicleCapacity";
 import OdometerPanel from "../../components/fleet/OdometerPanel";
-import { VEHICLE_TYPES } from "../../services/fleet/vehicleService";
 import AppShell from "../../components/layout/AppShell";
 import {
   Button, Card, PageHeader, StatCard, StatusPill, DataTable, EmptyState,
@@ -23,8 +22,10 @@ import { useToast } from "../../components/shared/Toast";
 import {
   getAllTripPages, getTripById, createTrip, updateTrip,
   submitTrip, validateTrip, approveTrip, rejectTrip, releaseTrip, startTrip,
-  deliverTrip, closeTrip, cancelTrip, assignTrip, getAssignableResources,
+  deliverTrip, closeTrip, cancelTrip, assignTrip, getAssignableResources, getVehicleFit,
 } from "../../services/operations/tripService";
+import CargoFitFields from "../../components/operations/CargoFitFields";
+import { cargoFit } from "../../components/operations/cargoFit";
 import { searchCustomers } from "../../services/operations/customerService";
 import MapView from "../../components/map/MapView";
 import { escapePopupHtml } from "../../components/map/popupHtml";
@@ -954,8 +955,16 @@ function TripForm({ onBack, onSaved, editTrip = null }) {
 
   useEffect(() => { searchCustomers("").then(setCustomers).catch(() => setCustomers([])); }, []);
 
+  // The fleet's vehicle types and capacities: undefined while loading, null if
+  // they couldn't be loaded (the form then falls back, and the server still checks).
+  const [fit, setFit] = useState(undefined);
+  useEffect(() => { getVehicleFit().then(setFit).catch(() => setFit(null)); }, []);
+  const cargo = cargoFit({ weight: f.cargoWeight, requiredType: f.requiredVehicleType, fit });
+
   async function submit(e) {
     e.preventDefault();
+    // the notes beside the fields already say what to fix
+    if (cargo.blocking) return;
     setSaving(true);
     setErr(null);
 
@@ -1095,22 +1104,26 @@ function TripForm({ onBack, onSaved, editTrip = null }) {
             <Field label="Description"><input style={compactTripInputStyle} value={f.cargoDescription} onChange={on("cargoDescription")} /></Field>
             <Field label="Special handling"><input style={compactTripInputStyle} value={f.specialHandling} onChange={on("specialHandling")} placeholder="Fragile, Refrigerated…" /></Field>
             <Field label="Quantity"><input type="number" style={compactTripInputStyle} value={f.cargoQuantity} onChange={on("cargoQuantity")} /></Field>
-            <Field label="Weight (kg)"><input type="number" style={compactTripInputStyle} value={f.cargoWeight} onChange={on("cargoWeight")} /></Field>
-            <Field label="Required vehicle type">
-              <Select
-                value={f.requiredVehicleType}
-                onChange={(value) => on("requiredVehicleType")({ target: { value } })}
-                placeholder="Any suitable vehicle"
-                options={VEHICLE_TYPES.map((type) => ({ value: type, label: type }))}
-              />
-            </Field>
+            <CargoFitFields
+              weight={f.cargoWeight}
+              onWeightChange={(value) => on("cargoWeight")({ target: { value } })}
+              requiredType={f.requiredVehicleType}
+              onTypeChange={(value) => on("requiredVehicleType")({ target: { value } })}
+              fit={fit}
+              inputStyle={compactTripInputStyle}
+            />
             <Field label="Dispatch notes"><textarea style={{ ...compactTripInputStyle, height: 60, resize: "vertical" }} value={f.dispatchNotes} onChange={on("dispatchNotes")} /></Field>
             <Field label="Special instructions"><textarea style={{ ...compactTripInputStyle, height: 60, resize: "vertical" }} value={f.specialInstructions} onChange={on("specialInstructions")} /></Field>
           </div>
         </section>
         <div className="tk-modal-form-actions">
+          {cargo.blocking && (
+            <span role="status" style={{ marginRight: "auto", alignSelf: "center", fontSize: "var(--fs-12)", color: "var(--danger)" }}>
+              Fix the cargo weight or vehicle type to save.
+            </span>
+          )}
           <Button variant="secondary" onClick={onBack} type="button">Cancel</Button>
-          <Button variant="primary" type="submit" loading={saving}>{isEdit ? "Save changes" : "Save draft"}</Button>
+          <Button variant="primary" type="submit" loading={saving} disabled={cargo.blocking}>{isEdit ? "Save changes" : "Save draft"}</Button>
         </div>
       </form>
       </Modal>

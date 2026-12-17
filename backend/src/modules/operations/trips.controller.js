@@ -4,6 +4,7 @@ import { generateTripNumber } from "./trip-number.service.js";
 import { runTransition } from "./trip-status.service.js";
 import { route as computeRoute } from "./geo.service.js";
 import { recordAudit } from "../../shared/audit.js";
+import { checkCargoFit, fleetTypes } from "./vehicleFit.service.js";
 import { containsPattern, startsWithPattern, MAX_SEARCH_LENGTH } from "../../shared/likePattern.js";
 import {
   parseTripListQuery, buildTripWhere, CUSTOMER_JOIN, ASSIGNMENT_JOINS, TRIP_STATUSES,
@@ -502,6 +503,17 @@ async function createTrip(req, res) {
       message:
         "Purpose, origin, destination, and scheduled departure are required."
     });
+  }
+
+  // A weight no vehicle (or no vehicle of the required type) can carry would
+  // leave the trip stuck at Dispatch: refuse it here, where it can be fixed.
+  const cargoProblem = checkCargoFit({
+    weight: cargoWeight,
+    requiredType: requiredVehicleType,
+    types: await fleetTypes(companyId),
+  });
+  if (cargoProblem) {
+    return res.status(400).json({ success: false, code: cargoProblem.code, message: cargoProblem.message });
   }
 
   if (customerId) {
@@ -1525,6 +1537,20 @@ async function updateTrip(req, res) {
         success: false,
         message: "Only draft or rejected trips can be edited."
       });
+    }
+
+    // The same cargo rule as Create Trip, on the values the trip will have
+    // after this edit. An edit that touches neither field is left alone.
+    if (cargoWeight !== undefined || requiredVehicleType !== undefined) {
+      const cargoProblem = checkCargoFit({
+        weight: cargoWeight !== undefined ? cargoWeight : trip.cargo_weight,
+        requiredType: requiredVehicleType !== undefined ? requiredVehicleType : trip.required_vehicle_type,
+        types: await fleetTypes(companyId, connection),
+      });
+      if (cargoProblem) {
+        await connection.rollback();
+        return res.status(400).json({ success: false, code: cargoProblem.code, message: cargoProblem.message });
+      }
     }
 
     if (customerId) {
