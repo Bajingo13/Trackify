@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cargoFit, formatKg, parseWeight, vehicleChoices } from "./cargoFit";
+import { cargoFit, formatKg, parseWeight, rankVehicles, vehicleChoices } from "./cargoFit";
 
 // shaped like the real fleet on the development database
 const FIT = {
@@ -151,5 +151,33 @@ describe("vehicles offered when assigning a trip", () => {
 
   it("no vehicles at all: no note (the form already says none are available)", () => {
     expect(vehicleChoices({ vehicles: [], weight: "100", requiredType: "" }).note).toBeNull();
+  });
+});
+
+describe("ranking the Dispatch board vehicles", () => {
+  // the Dispatch board shape: plateNo + capacity (0 when not recorded)
+  const BOARD = [
+    { id: 1, plateNo: "AAA 100", type: "Box Truck", capacity: 4000 },
+    { id: 2, plateNo: "BBB 200", type: "Closed Van", capacity: 3000 },
+    { id: 3, plateNo: "CCC 300", type: "Closed Van", capacity: 0 },
+    { id: 4, plateNo: "DDD 400", type: "Box Truck", capacity: 6000 },
+  ];
+
+  it("reads capacity as well as capacityKg; 0 counts as not recorded", () => {
+    const r = rankVehicles({ vehicles: BOARD, weight: 3500 });
+    expect(r.rows.map((x) => [x.vehicle.id, x.reason])).toEqual([
+      [1, null],
+      [4, null],
+      [2, "500 kg short"],
+      [3, "add its capacity in Fleet"],
+    ]);
+    expect(r.usableCount).toBe(2);
+    expect(r.note.text).toBe("2 of 4 available vehicles fit this trip (3,500 kg). The best fit is first.");
+  });
+
+  it("keeps the vehicle object itself so the page can render and assign it", () => {
+    const r = rankVehicles({ vehicles: BOARD, weight: 3500, requiredType: "box truck" });
+    expect(r.rows[0].vehicle).toBe(BOARD[0]);
+    expect(r.rows.find((x) => x.vehicle.id === 2).reason).toBe("not a box truck");
   });
 });

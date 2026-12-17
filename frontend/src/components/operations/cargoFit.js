@@ -25,41 +25,40 @@ export function parseWeight(value) {
  * Which of these vehicles can take a trip, mirroring the checks Dispatch makes
  * on assign (dispatch.controller.js): the required type, a recorded capacity
  * when the cargo has a weight, and enough capacity. Vehicles that can go come
- * first, smallest that fits first; the rest follow, each saying why on its line.
+ * first, smallest that fits first; the rest follow, each with the reason.
  *
- * vehicles: [{ id, plate, type, capacityKg }]
+ * vehicles: any shape with an id, a type and a capacity — `capacityKg` (trip
+ * Assign form) or `capacity` (Dispatch board). A capacity of 0 or less counts
+ * as not recorded, the same as the server.
+ *
+ * Returns { rows: [{ vehicle, cap, reason }], usableCount, note }.
  */
-export function vehicleChoices({ vehicles, weight, requiredType }) {
+export function rankVehicles({ vehicles, weight, requiredType }) {
   const parsed = parseWeight(weight);
   const weightKg = parsed != null && !Number.isNaN(parsed) ? parsed : null;
   const wantedLabel = String(requiredType ?? "").trim();
   const wanted = normal(wantedLabel);
+  const label = (v) => String(v.plate ?? v.plateNo ?? "");
 
-  const rows = (vehicles || []).map((v) => {
-    const cap = Number(v.capacityKg) > 0 ? Number(v.capacityKg) : null;
+  const rows = (vehicles || []).map((vehicle) => {
+    const raw = Number(vehicle.capacityKg ?? vehicle.capacity);
+    const cap = raw > 0 ? raw : null;
     let reason = null;
-    if (wanted && normal(v.type) !== wanted) reason = `not a ${wantedLabel}`;
+    if (wanted && normal(vehicle.type) !== wanted) reason = `not a ${wantedLabel}`;
     else if (weightKg != null && cap == null) reason = "add its capacity in Fleet";
     else if (weightKg != null && cap < weightKg) reason = `${formatKg(Math.ceil(weightKg - cap))} short`;
-    const parts = [v.plate, v.type, cap != null ? `carries ${formatKg(cap)}` : "capacity not recorded"].filter(Boolean);
-    if (reason) parts.push(reason);
-    return { id: v.id, cap, reason, label: parts.join(" · ") };
+    return { vehicle, cap, reason };
   });
 
   const usable = rows.filter((r) => !r.reason)
-    .sort((a, b) => (a.cap ?? Infinity) - (b.cap ?? Infinity) || a.label.localeCompare(b.label));
+    .sort((a, b) => (a.cap ?? Infinity) - (b.cap ?? Infinity) || label(a.vehicle).localeCompare(label(b.vehicle)));
   const blocked = rows.filter((r) => r.reason)
-    .sort((a, b) => (b.cap ?? -1) - (a.cap ?? -1) || a.label.localeCompare(b.label));
-
-  const options = [
-    ...usable.map((r) => ({ value: r.id, label: r.label })),
-    ...blocked.map((r) => ({ value: r.id, label: r.label, disabled: true })),
-  ];
+    .sort((a, b) => (b.cap ?? -1) - (a.cap ?? -1) || label(a.vehicle).localeCompare(label(b.vehicle)));
 
   const needs = [weightKg != null ? formatKg(weightKg) : null, wantedLabel || null].filter(Boolean).join(", ");
   let note = null;
   if (rows.length === 0) {
-    note = null; // the form already says there are no available vehicles
+    note = null; // the screen already says there are no available vehicles
   } else if (!needs) {
     note = { tone: "muted", text: "This trip has no cargo weight, so vehicle capacity isn't checked." };
   } else if (usable.length === 0) {
@@ -74,7 +73,23 @@ export function vehicleChoices({ vehicles, weight, requiredType }) {
     };
   }
 
-  return { options, usableCount: usable.length, note };
+  return { rows: [...usable, ...blocked], usableCount: usable.length, note };
+}
+
+/**
+ * rankVehicles as Select options for the trip Assign form:
+ * "PLATE · Type · carries X kg[ · reason]", the ones that can't go disabled.
+ *
+ * vehicles: [{ id, plate, type, capacityKg }]
+ */
+export function vehicleChoices({ vehicles, weight, requiredType }) {
+  const { rows, usableCount, note } = rankVehicles({ vehicles, weight, requiredType });
+  const options = rows.map(({ vehicle: v, cap, reason }) => {
+    const parts = [v.plate, v.type, cap != null ? `carries ${formatKg(cap)}` : "capacity not recorded"].filter(Boolean);
+    if (reason) parts.push(reason);
+    return reason ? { value: v.id, label: parts.join(" · "), disabled: true } : { value: v.id, label: parts.join(" · ") };
+  });
+  return { options, usableCount, note };
 }
 
 export function cargoFit({ weight, requiredType, fit }) {

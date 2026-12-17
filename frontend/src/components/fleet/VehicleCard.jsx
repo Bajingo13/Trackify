@@ -59,6 +59,13 @@ export default function VehicleCard({
   const cap = v.capacityKg != null ? Number(v.capacityKg) : null;
   const ratio = loadKg != null && cap > 0 ? Number(loadKg) / cap : null;
   const overCap = ratio != null && ratio > 1;
+  // Said in kilograms, the unit the admin typed the cargo in: how much room is
+  // left, or how far over it is. (A percentage made the admin do the maths.)
+  const loadGap = ratio != null ? Math.abs(Math.round(Number(loadKg) - cap)) : null;
+  const loadText = ratio == null ? null
+    : overCap ? `${num(loadGap)} kg over capacity`
+    : loadGap === 0 ? "Full load, no room to spare"
+    : `${num(loadGap)} kg room to spare`;
 
   return (
     <div
@@ -111,12 +118,12 @@ export default function VehicleCard({
         />
       </div>
 
-      {/* load fit — only when a cargo weight is in play (dispatch picker) */}
+      {/* load fit — only when a cargo weight is in play (dispatch picker), in kg */}
       {ratio != null && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--s-2)", fontSize: "var(--fs-12)", fontWeight: 600, color: overCap ? "var(--danger)" : ratio >= 0.9 ? "var(--warn)" : "var(--text-2)" }}>
-          <span>{overCap ? "Over capacity" : `${Math.round(ratio * 100)}% loaded`}</span>
-          <span className="tk-mono" style={{ color: "var(--text-3)", fontWeight: 500 }}>
-            {Number(loadKg).toLocaleString()} / {num(cap)} kg
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: "var(--s-2)", rowGap: 2, fontSize: "var(--fs-12)", fontWeight: 600, color: overCap ? "var(--danger)" : ratio >= 0.9 ? "var(--warn)" : "var(--text-2)" }}>
+          <span>{loadText}</span>
+          <span className="tk-mono" style={{ color: "var(--text-3)", fontWeight: 500, whiteSpace: "nowrap" }}>
+            {num(loadKg)} of {num(cap)} kg
           </span>
         </div>
       )}

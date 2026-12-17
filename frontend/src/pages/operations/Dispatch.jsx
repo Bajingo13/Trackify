@@ -14,6 +14,7 @@ import VehicleCard from "../../components/fleet/VehicleCard";
 import VehiclePhoto from "../../components/fleet/VehiclePhoto";
 import DispatchHero from "../../components/operations/DispatchHero";
 import SmartRecommendations from "../../components/operations/SmartRecommendations";
+import { rankVehicles } from "../../components/operations/cargoFit";
 import { useToast } from "../../components/shared/Toast";
 import { estimateLiveEta, formatEtaClock } from "../../services/operations/liveEta";
 import "../../styles/operations.css";
@@ -25,6 +26,47 @@ const V_STYLE = {
   pending: { cls: "", Icon: Clock, color: "var(--trackify-text-muted)" },
 };
 
+const FIT_TONE = {
+  ok: { color: "var(--ok)", Icon: CheckCircle2 },
+  error: { color: "var(--danger)", Icon: AlertTriangle },
+  muted: { color: "var(--text-3)", Icon: null },
+};
+
+/** "3 of 5 available vehicles fit this trip (3,500 kg)…" above a vehicle list. */
+function FitNote({ note }) {
+  if (!note) return null;
+  const { color, Icon } = FIT_TONE[note.tone] || FIT_TONE.muted;
+  return (
+    <div
+      role={note.tone === "error" ? "alert" : undefined}
+      style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 12, lineHeight: 1.45, color, margin: "0 0 8px" }}
+    >
+      {Icon && <Icon size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />}
+      <span>{note.text}</span>
+    </div>
+  );
+}
+
+/** Why a vehicle can't take the chosen trip, in kilograms or by type. */
+function CantTake({ reason }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4, fontSize: 12, fontWeight: 600, color: "var(--danger)" }}>
+      <XCircle size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
+      <span>Can't take this trip · {reason}</span>
+    </div>
+  );
+}
+
+const BLOCKED_STYLE = { opacity: 0.6, cursor: "not-allowed" };
+
+// Two columns where there is room (desktop dialog), one on a phone, so the
+// cards and the validation checks are never squeezed into half a phone width.
+const twoUp = (gap) => ({
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+  gap,
+});
+
 function AssignmentPanel({ trip, drivers, vehicles, onClose, onAssign }) {
   const [selectedDriver, setSelectedDriver] = useState(null);
   const [selectedVehicle, setSelectedVehicle] = useState(null);
@@ -32,6 +74,13 @@ function AssignmentPanel({ trip, drivers, vehicles, onClose, onAssign }) {
   const validation = useMemo(() => {
     return validateAssignment(trip, selectedDriver, selectedVehicle);
   }, [trip, selectedDriver, selectedVehicle]);
+  // Vehicles that fit come first (smallest that fits first); the rest stay
+  // listed but can't be picked, each saying why.
+  const fit = useMemo(() => rankVehicles({
+    vehicles,
+    weight: trip?.cargoWeight,
+    requiredType: trip?.requiredVehicleType,
+  }), [vehicles, trip]);
 
   return (
     <div className="ops-modal-overlay soft-modal-backdrop" onClick={onClose}>
@@ -53,7 +102,7 @@ function AssignmentPanel({ trip, drivers, vehicles, onClose, onAssign }) {
             trip={trip}
             onSnapshot={setRecommendation}
           />
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={twoUp(16)}>
             <div>
               <h4 className="ops-section-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <User size={14} /> Select Driver
@@ -93,21 +142,26 @@ function AssignmentPanel({ trip, drivers, vehicles, onClose, onAssign }) {
               <h4 className="ops-section-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <Truck size={14} /> Select Vehicle
               </h4>
+              <FitNote note={fit.note} />
               <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 260, overflowY: "auto" }}>
-                {vehicles.map((v) => (
-                  <VehicleCard
-                    key={v.id}
-                    variant="compact"
-                    vehicle={toVehicleCard(v)}
-                    loadKg={trip?.cargoWeight ?? null}
-                    selected={selectedVehicle?.id === v.id}
-                    onClick={() => setSelectedVehicle(v)}
-                    footer={
-                      <div className="ops-dispatch-card-detail" style={{ fontSize: 11 }}>
-                        Reg: {fmtDate(v.registrationExpiry)}
-                      </div>
-                    }
-                  />
+                {fit.rows.map(({ vehicle: v, reason }) => (
+                  <div key={v.id} aria-disabled={reason ? true : undefined} style={reason ? BLOCKED_STYLE : undefined}>
+                    <VehicleCard
+                      variant="compact"
+                      vehicle={toVehicleCard(v)}
+                      loadKg={trip?.cargoWeight ?? null}
+                      selected={selectedVehicle?.id === v.id}
+                      onClick={reason ? undefined : () => setSelectedVehicle(v)}
+                      footer={
+                        <div>
+                          <div className="ops-dispatch-card-detail" style={{ fontSize: 11 }}>
+                            Reg: {fmtDate(v.registrationExpiry)}
+                          </div>
+                          {reason && <CantTake reason={reason} />}
+                        </div>
+                      }
+                    />
+                  </div>
                 ))}
                 {vehicles.length === 0 && (
                   <div className="ops-empty" style={{ padding: 16 }}>
@@ -122,7 +176,7 @@ function AssignmentPanel({ trip, drivers, vehicles, onClose, onAssign }) {
             <h4 className="ops-section-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <CheckCircle2 size={14} /> Assignment Validation
             </h4>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+            <div style={twoUp(6)}>
               {validation.checks.map((check, i) => {
                 const s = V_STYLE[check.state] || V_STYLE.pending;
                 const Icon = s.Icon;
@@ -226,8 +280,8 @@ function DispatchTripCard({ trip, onClick, selected }) {
   );
 }
 
-function ResourceCard({ item, type, selected, onSelect, recommendation }) {
-  const clickable = typeof onSelect === "function";
+function ResourceCard({ item, type, selected, onSelect, recommendation, blockedReason = null }) {
+  const clickable = typeof onSelect === "function" && !blockedReason;
   const rowProps = clickable
     ? {
         role: "button",
@@ -240,6 +294,9 @@ function ResourceCard({ item, type, selected, onSelect, recommendation }) {
       }
     : {};
   const cls = `ops-res-row${clickable ? " is-pickable" : ""}${selected ? " is-picked" : ""}`;
+  // A vehicle that can't take the chosen trip only says why; a "Best Match"
+  // badge or the recommender's own capacity note beside it would just confuse.
+  if (blockedReason) recommendation = null;
   const crossBranch = recommendation?.reasons?.find((reason) => /cross-branch/i.test(reason));
   const rankLabel = recommendation?.rank === 1 ? "Best Match" : recommendation?.rank ? `Recommended #${recommendation.rank}` : null;
   const matchReason = recommendation?.reasons?.find((reason) => !/cross-branch/i.test(reason));
@@ -278,7 +335,12 @@ function ResourceCard({ item, type, selected, onSelect, recommendation }) {
   }
 
   return (
-    <div className={cls} {...rowProps}>
+    <div
+      className={cls}
+      {...rowProps}
+      aria-disabled={blockedReason ? true : undefined}
+      style={blockedReason ? BLOCKED_STYLE : undefined}
+    >
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="ops-res-line">
           <span className="ops-res-name">{item.plateNo}</span>
@@ -291,6 +353,7 @@ function ResourceCard({ item, type, selected, onSelect, recommendation }) {
         </div>
         {matchReason && <div className="smart-match-reason">{matchReason}</div>}
         {crossBranch && <div className="smart-cross-branch">{crossBranch}</div>}
+        {blockedReason && <CantTake reason={blockedReason} />}
       </div>
       <span className="smart-resource-aside">
         {matchBadge}
@@ -359,6 +422,19 @@ export default function DispatchPage() {
       ...(recommendation?.vehicles || []).filter((item) => item.eligible && !existing.has(String(vehicleId(item)))),
     ];
   }, [availableVehicles, recommendation]);
+
+  // Once a trip is picked, the vehicles column follows its cargo: the ones
+  // that fit first (smallest that fits first), the rest greyed out with why.
+  const vehicleFit = useMemo(() => (pick.trip
+    ? rankVehicles({
+        vehicles: displayedVehicles,
+        weight: pick.trip.cargoWeight,
+        requiredType: pick.trip.requiredVehicleType,
+      })
+    : null), [displayedVehicles, pick.trip]);
+  const boardVehicles = vehicleFit
+    ? vehicleFit.rows
+    : displayedVehicles.map((vehicle) => ({ vehicle, reason: null }));
 
   const load = useCallback(async () => {
     setBoardData(await getDispatchBoard());
@@ -619,6 +695,7 @@ export default function DispatchPage() {
                 {displayedVehicles.length}
               </span>
             </div>
+            <FitNote note={vehicleFit?.note} />
             <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowY: "auto", flex: 1 }}>
               {displayedVehicles.length === 0 ? (
                 <div className="ops-empty" style={{ padding: 24 }}>
@@ -627,7 +704,7 @@ export default function DispatchPage() {
                   <div className="ops-empty-desc">All vehicles are assigned or in maintenance</div>
                 </div>
               ) : (
-                displayedVehicles.map((vehicle) => (
+                boardVehicles.map(({ vehicle, reason }) => (
                   <ResourceCard
                     key={vehicle.id}
                     item={vehicle}
@@ -635,6 +712,7 @@ export default function DispatchPage() {
                     selected={vehicleId(pick.vehicle) === vehicleId(vehicle)}
                     onSelect={() => toggle("vehicle", vehicle, vehicleId)}
                     recommendation={vehicleRecommendations.get(String(vehicleId(vehicle)))}
+                    blockedReason={reason}
                   />
                 ))
               )}
